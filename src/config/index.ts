@@ -3,10 +3,10 @@ import {
   type DataMode,
   type LogLevel,
   type PublicAppConfig,
-  type RepoViewerFileConfig,
+  type SkoposFileConfig,
 } from "@/shared/repoConfig";
 
-export type { DataMode, LogLevel, PublicAppConfig, RepoViewerFileConfig };
+export type { DataMode, LogLevel, PublicAppConfig, SkoposFileConfig };
 
 export interface Config extends PublicAppConfig {
   runtime: { isDev: boolean; isProd: boolean };
@@ -31,8 +31,8 @@ function loadConfig(): Config {
   };
   const runtime = { isDev: boolFlag("DEV"), isProd: boolFlag("PROD") };
 
-  if (typeof __REPO_VIEWER_CONFIG__ !== "undefined") {
-    return { ...__REPO_VIEWER_CONFIG__, runtime };
+  if (typeof __SKOPOS_CONFIG__ !== "undefined") {
+    return { ...__SKOPOS_CONFIG__, runtime };
   }
 
   const stringEnv: Record<string, string | undefined> = {};

@@ -12,7 +12,7 @@ import {
   createStaticHostingPlugin,
   createVercelApiHandlerPlugin,
 } from "./config/vite/plugins";
-import { loadRepoViewerConfigFile } from "./scripts/utils/env";
+import { loadSkoposConfigFile } from "./scripts/utils/env";
 import { normalizeBaseUrl, resolvePublicAppConfig } from "./src/shared/repoConfig";
 import packageJson from "./package.json";
 
@@ -21,7 +21,7 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, rootDir, "");
   const isTestMode = mode === "test" || process.env["VITEST"] === "true";
-  const fileConfig = isTestMode ? null : loadRepoViewerConfigFile(rootDir);
+  const fileConfig = isTestMode ? null : loadSkoposConfigFile(rootDir);
   const publicConfig = resolvePublicAppConfig({ env, fileConfig });
 
   if (!isTestMode && command === "serve") {
@@ -127,7 +127,7 @@ export default defineConfig(({ command, mode }) => {
     optimizeDeps: { exclude: ["katex"] },
     define: {
       __APP_VERSION__: JSON.stringify(packageJson.version),
-      ...(!isTestMode ? { __REPO_VIEWER_CONFIG__: JSON.stringify(publicConfig) } : {}),
+      ...(!isTestMode ? { __SKOPOS_CONFIG__: JSON.stringify(publicConfig) } : {}),
     },
   };
 });

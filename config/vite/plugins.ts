@@ -6,7 +6,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import type { Connect, Plugin } from "vite";
 import { loadEnv } from "vite-plus";
 import { findStaticSnapshotOutputs } from "../../scripts/static/output";
-import { REPO_VIEWER_CONFIG_FILENAME } from "../../src/shared/repoConfig";
+import { SKOPOS_CONFIG_FILENAME } from "../../src/shared/repoConfig";
 import { escapeHtml, generate404Html } from "../../src/shared/spaRedirect";
 import { viteLogColors, type ViteLogger } from "./logger";
 
@@ -144,14 +144,14 @@ function createVercelResponseShim(res: http.ServerResponse): VercelResponse {
 }
 
 export const createConfigWatchPlugin = (rootDir: string, logger: ViteLogger): Plugin => {
-  const configPath = path.resolve(rootDir, REPO_VIEWER_CONFIG_FILENAME);
+  const configPath = path.resolve(rootDir, SKOPOS_CONFIG_FILENAME);
   return {
-    name: "repo-viewer-config-watch",
+    name: "skopos-config-watch",
     configureServer(server) {
       server.watcher.add(configPath);
       const onChange = (changedPath: string) => {
         if (path.resolve(changedPath) === configPath) {
-          logger.info(`${REPO_VIEWER_CONFIG_FILENAME} changed, restarting Vite server...`);
+          logger.info(`${SKOPOS_CONFIG_FILENAME} changed, restarting Vite server...`);
           void server.restart();
         }
       };

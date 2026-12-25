@@ -65,7 +65,7 @@ class MissingRepositoryConfigError extends Error {
 
 function readRepoSpecFromConfigFile(): string | undefined {
   // The Vercel tracer uses the literal path to include the optional config file.
-  const configPath = path.resolve(process.cwd(), "repo-viewer.config.json");
+  const configPath = path.resolve(process.cwd(), "skopos.config.json");
   let rawText: string;
   try {
     rawText = fs.readFileSync(configPath, "utf-8");
@@ -194,7 +194,7 @@ function getAuthHeaders(accept = "application/vnd.github.v3+json"): Record<strin
   const token = tokenManager.getCurrentToken();
   return {
     Accept: accept,
-    "User-Agent": "Repo-Viewer",
+    "User-Agent": "Skopos",
     ...(token.length > 0 ? { Authorization: `token ${token}` } : {}),
   };
 }
@@ -484,7 +484,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       }
       try {
         const response = await axios.get<ArrayBuffer>(parsedUrl.toString(), {
-          headers: { Accept: "application/vnd.github.v3.raw", "User-Agent": "Repo-Viewer" },
+          headers: { Accept: "application/vnd.github.v3.raw", "User-Agent": "Skopos" },
           responseType: "arraybuffer",
           timeout: PROXY_REQUEST_TIMEOUT_MS,
           maxRedirects: 0,

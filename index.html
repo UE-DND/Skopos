@@ -22,7 +22,7 @@
         var normalizedBase = base === "/" ? "/" : "/" + base.replace(/^\/+|\/+$/g, "") + "/";
         var baseNoSlash = normalizedBase === "/" ? "" : normalizedBase.slice(0, -1);
         var params = new URLSearchParams(window.location.search);
-        var target = params.get("__rv_redirect");
+        var target = params.get("__skopos_redirect");
         if (
           target &&
           target.charAt(0) === "/" &&

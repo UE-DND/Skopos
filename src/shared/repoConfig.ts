@@ -18,7 +18,7 @@ export type ParsedStaticSource =
   | { mode: "remote" }
   | { mode: "local"; dir?: string; worktree: boolean };
 
-export interface RepoViewerFileConfig {
+export interface SkoposFileConfig {
   $schema?: string;
   repo?: string;
   site?: {
@@ -63,16 +63,16 @@ export interface ResolvedStaticBuildConfig {
   staticBasePath: string;
 }
 
-export const REPO_VIEWER_CONFIG_FILENAME = "repo-viewer.config.json";
+export const SKOPOS_CONFIG_FILENAME = "skopos.config.json";
 
 export const CONFIG_DEFAULTS = {
-  SITE_TITLE: "Repo-Viewer",
+  SITE_TITLE: "Skopos",
   SITE_DESCRIPTION: "基于MD3设计语言的GitHub仓库浏览应用",
   SITE_KEYWORDS: "GitHub, 仓库, 浏览器, 代码, 查看器",
   SITE_OG_IMAGE: "/icon.svg",
 
-  GITHUB_REPO_OWNER: "CQUT-OpenProject",
-  GITHUB_REPO_NAME: "Repo-Viewer",
+  GITHUB_REPO_OWNER: "UE-DND",
+  GITHUB_REPO_NAME: "Skopos",
   GITHUB_REPO_BRANCH: "master",
   OMITTED_BRANCH_FALLBACK: "main",
 
@@ -354,9 +354,9 @@ const SECTION_SCHEMAS: Record<string, Record<string, FieldKind>> = {
 };
 const ROOT_KEYS = new Set(["$schema", "repo", ...Object.keys(SECTION_SCHEMAS)]);
 
-export const validateRepoViewerFileConfig = (raw: unknown): RepoViewerFileConfig => {
+export const validateSkoposFileConfig = (raw: unknown): SkoposFileConfig => {
   if (!isPlainRecord(raw)) {
-    throw new Error(`[config] ${REPO_VIEWER_CONFIG_FILENAME} must contain a JSON object.`);
+    throw new Error(`[config] ${SKOPOS_CONFIG_FILENAME} must contain a JSON object.`);
   }
   for (const key of Object.keys(raw)) {
     if (!ROOT_KEYS.has(key)) {
@@ -386,7 +386,7 @@ export const validateRepoViewerFileConfig = (raw: unknown): RepoViewerFileConfig
       config[sectionKey] = validated;
     }
   }
-  return config as RepoViewerFileConfig;
+  return config as SkoposFileConfig;
 };
 
 const resolveFileKeywords = (keywords: string[] | string | undefined): string | undefined => {
@@ -410,7 +410,7 @@ const resolveList = (envRaw: string | undefined, fileList: string[] | undefined)
 
 export const resolveConfiguredRepoSpec = (
   env: Record<string, string | undefined>,
-  fileConfig?: RepoViewerFileConfig | null,
+  fileConfig?: SkoposFileConfig | null,
 ): ParsedRepoSpec | null => {
   for (const [raw, label] of [
     [env["GITHUB_REPO"], "GITHUB_REPO"],
@@ -420,7 +420,7 @@ export const resolveConfiguredRepoSpec = (
     if (normalized !== undefined) {
       const parsed = parseRepoSpec(normalized);
       if (parsed === null) {
-        const suffix = label === "repo" ? ` in ${REPO_VIEWER_CONFIG_FILENAME}` : "";
+        const suffix = label === "repo" ? ` in ${SKOPOS_CONFIG_FILENAME}` : "";
         throw new Error(
           `Invalid ${label} "${normalized}"${suffix}. Expected "owner/repo" or "owner/repo@branch".`,
         );
@@ -436,7 +436,7 @@ export const resolvePublicAppConfig = ({
   fileConfig,
 }: {
   env: Record<string, string | undefined>;
-  fileConfig?: RepoViewerFileConfig | null;
+  fileConfig?: SkoposFileConfig | null;
 }): PublicAppConfig => {
   const configuredRepo = resolveConfiguredRepoSpec(env, fileConfig);
   const dataMode = parseDataMode(env["DATA_MODE"]);
@@ -520,7 +520,7 @@ export const resolveStaticBuildConfig = ({
   fileConfig,
 }: {
   env: Record<string, string | undefined>;
-  fileConfig?: RepoViewerFileConfig | null;
+  fileConfig?: SkoposFileConfig | null;
 }): ResolvedStaticBuildConfig => ({
   repo: resolveConfiguredRepoSpec(env, fileConfig),
   source: parseStaticSource(env["STATIC_SOURCE"]),

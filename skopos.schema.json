@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Repo-Viewer Configuration",
-  "description": "Declarative site and build configuration for Repo-Viewer. Environment variables override values defined here.",
+  "title": "Skopos Configuration",
+  "description": "Declarative site and build configuration for Skopos. Environment variables override values defined here.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

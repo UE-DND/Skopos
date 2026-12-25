@@ -12,7 +12,7 @@ import {
   collectTokens,
   encodePathSegments,
   loadEnvFiles,
-  loadRepoViewerConfigFile,
+  loadSkoposConfigFile,
   serializeJson,
 } from "./utils/env.ts";
 
@@ -22,7 +22,7 @@ if (process.argv[2] !== "--vite-env") {
   loadEnvFiles(rootDir);
 }
 
-const fileConfig = loadRepoViewerConfigFile(rootDir);
+const fileConfig = loadSkoposConfigFile(rootDir);
 const configuredRepo = resolveConfiguredRepoSpec(process.env, fileConfig);
 const owner = configuredRepo?.owner ?? "";
 const repo = configuredRepo?.name ?? "";
@@ -38,7 +38,7 @@ async function fetchWithTokens(url: string, accept: string): Promise<Response> {
       method: "GET",
       headers: {
         Accept: accept,
-        "User-Agent": "Repo-Viewer",
+        "User-Agent": "Skopos",
         ...(token.length > 0 ? { Authorization: `token ${token}` } : {}),
       },
     });

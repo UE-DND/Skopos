@@ -9,7 +9,7 @@ import {
   parseTokenList,
   resolvePublicAppConfig,
   resolveStaticBuildConfig,
-  validateRepoViewerFileConfig,
+  validateSkoposFileConfig,
 } from "./repoConfig";
 
 describe("parseByteSizeValue", () => {
@@ -26,30 +26,30 @@ describe("parseByteSizeValue", () => {
 
 describe("parseRepoSpec", () => {
   it("parses owner/repo and owner/repo@branch specs", () => {
-    expect(parseRepoSpec("UE-DND/Repo-Viewer")).toEqual({
+    expect(parseRepoSpec("UE-DND/Skopos")).toEqual({
       owner: "UE-DND",
-      name: "Repo-Viewer",
+      name: "Skopos",
     });
-    expect(parseRepoSpec("UE-DND/Repo-Viewer@master")).toEqual({
+    expect(parseRepoSpec("UE-DND/Skopos@master")).toEqual({
       owner: "UE-DND",
-      name: "Repo-Viewer",
+      name: "Skopos",
       branch: "master",
     });
-    expect(parseRepoSpec("UE-DND/Repo-Viewer@release/v2")).toEqual({
+    expect(parseRepoSpec("UE-DND/Skopos@release/v2")).toEqual({
       owner: "UE-DND",
-      name: "Repo-Viewer",
+      name: "Skopos",
       branch: "release/v2",
     });
   });
 
   it("accepts full GitHub repository URLs and .git suffixes", () => {
-    expect(parseRepoSpec("https://github.com/UE-DND/Repo-Viewer.git")).toEqual({
+    expect(parseRepoSpec("https://github.com/UE-DND/Skopos.git")).toEqual({
       owner: "UE-DND",
-      name: "Repo-Viewer",
+      name: "Skopos",
     });
-    expect(parseRepoSpec("https://github.com/UE-DND/Repo-Viewer/@main")).toEqual({
+    expect(parseRepoSpec("https://github.com/UE-DND/Skopos/@main")).toEqual({
       owner: "UE-DND",
-      name: "Repo-Viewer",
+      name: "Skopos",
       branch: "main",
     });
   });
@@ -107,15 +107,15 @@ describe("parseLogLevel & normalizeBaseUrl", () => {
 
     expect(normalizeBaseUrl(undefined)).toBe("/");
     expect(normalizeBaseUrl("/")).toBe("/");
-    expect(normalizeBaseUrl("Repo-Viewer")).toBe("/Repo-Viewer/");
-    expect(normalizeBaseUrl("/Repo-Viewer/")).toBe("/Repo-Viewer/");
+    expect(normalizeBaseUrl("Skopos")).toBe("/Skopos/");
+    expect(normalizeBaseUrl("/Skopos/")).toBe("/Skopos/");
   });
 });
 
-describe("validateRepoViewerFileConfig", () => {
+describe("validateSkoposFileConfig", () => {
   it("validates a well-formed config object", () => {
-    const validated = validateRepoViewerFileConfig({
-      $schema: "./repo-viewer.schema.json",
+    const validated = validateSkoposFileConfig({
+      $schema: "./skopos.schema.json",
       repo: "alice/docs@main",
       site: {
         title: "Docs",
@@ -146,19 +146,19 @@ describe("validateRepoViewerFileConfig", () => {
   });
 
   it("rejects unknown keys and invalid field values", () => {
-    expect(() => validateRepoViewerFileConfig({ hompage: {} })).toThrow(
+    expect(() => validateSkoposFileConfig({ hompage: {} })).toThrow(
       'Unknown configuration key "hompage"',
     );
-    expect(() => validateRepoViewerFileConfig({ repo: "bad-repo" })).toThrow('Invalid "repo"');
-    expect(() => validateRepoViewerFileConfig({ static: { remoteRefStrategy: "tag" } })).toThrow(
+    expect(() => validateSkoposFileConfig({ repo: "bad-repo" })).toThrow('Invalid "repo"');
+    expect(() => validateSkoposFileConfig({ static: { remoteRefStrategy: "tag" } })).toThrow(
       'Invalid "static.remoteRefStrategy"',
     );
   });
 });
 
 describe("resolvePublicAppConfig & resolveStaticBuildConfig", () => {
-  it("applies precedence env > repo-viewer.config.json > defaults and derives filter flags", () => {
-    const fileConfig = validateRepoViewerFileConfig({
+  it("applies precedence env > skopos.config.json > defaults and derives filter flags", () => {
+    const fileConfig = validateSkoposFileConfig({
       repo: "file-owner/file-repo@release",
       site: {
         title: "File Title",

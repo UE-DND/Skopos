@@ -555,7 +555,7 @@ function stripTarTopDirectory(rawPath: string): string {
 async function fetchGitHubSource(url: string, tokens: readonly string[]): Promise<Response> {
   let response: Response | undefined;
   for (const token of [...new Set(tokens), ""]) {
-    const headers: Record<string, string> = { "User-Agent": "Repo-Viewer" };
+    const headers: Record<string, string> = { "User-Agent": "Skopos" };
     if (token !== "") {
       headers["Authorization"] = `token ${token}`;
     }

@@ -3,9 +3,9 @@ import path from "path";
 import * as dotenv from "dotenv";
 import {
   parseTokenList,
-  REPO_VIEWER_CONFIG_FILENAME,
-  validateRepoViewerFileConfig,
-  type RepoViewerFileConfig,
+  SKOPOS_CONFIG_FILENAME,
+  validateSkoposFileConfig,
+  type SkoposFileConfig,
 } from "../../src/shared/repoConfig.ts";
 
 const DEFAULT_ENV_FILES = [".env", ".env.local", ".env.production", ".env.production.local"];
@@ -23,8 +23,8 @@ export const loadEnvFiles = (rootDir: string, files: string[] = DEFAULT_ENV_FILE
   }
 };
 
-export const loadRepoViewerConfigFile = (rootDir: string): RepoViewerFileConfig | null => {
-  const configPath = path.resolve(rootDir, REPO_VIEWER_CONFIG_FILENAME);
+export const loadSkoposConfigFile = (rootDir: string): SkoposFileConfig | null => {
+  const configPath = path.resolve(rootDir, SKOPOS_CONFIG_FILENAME);
   let rawText: string;
   try {
     rawText = fs.readFileSync(configPath, "utf8");
@@ -39,10 +39,10 @@ export const loadRepoViewerConfigFile = (rootDir: string): RepoViewerFileConfig 
     parsed = JSON.parse(rawText);
   } catch (error) {
     throw new Error(
-      `[config] Failed to parse ${REPO_VIEWER_CONFIG_FILENAME}: ${error instanceof Error ? error.message : String(error)}`,
+      `[config] Failed to parse ${SKOPOS_CONFIG_FILENAME}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  return validateRepoViewerFileConfig(parsed);
+  return validateSkoposFileConfig(parsed);
 };
 
 export const collectTokens = (env: NodeJS.ProcessEnv = process.env): string[] =>

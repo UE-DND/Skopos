@@ -23,7 +23,7 @@ import {
   collectTokens,
   encodePathSegments,
   loadEnvFiles,
-  loadRepoViewerConfigFile,
+  loadSkoposConfigFile,
   serializeJson,
 } from "./utils/env.ts";
 import { resolveRepoRoot } from "./utils/paths.ts";
@@ -58,7 +58,7 @@ function synthesizeDirectoryEntries(
 }
 
 async function run(): Promise<void> {
-  const fileConfig = loadRepoViewerConfigFile(rootDir);
+  const fileConfig = loadSkoposConfigFile(rootDir);
   const buildConfig = resolveStaticBuildConfig({ env: process.env, fileConfig });
   const staticBasePath = resolveStaticOutputPath(buildConfig.staticBasePath);
   const publicDir = path.join(rootDir, "public");
@@ -76,7 +76,7 @@ async function run(): Promise<void> {
   const repo = configuredRepo?.name ?? localGitInfo?.name ?? "";
   if (owner === "" || repo === "") {
     throw new Error(
-      "[static-snapshot] Missing GITHUB_REPO (and unable to infer from git origin). Set GITHUB_REPO=owner/repo or repo in repo-viewer.config.json.",
+      "[static-snapshot] Missing GITHUB_REPO (and unable to infer from git origin). Set GITHUB_REPO=owner/repo or repo in skopos.config.json.",
     );
   }
 

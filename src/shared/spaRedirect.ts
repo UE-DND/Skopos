@@ -1,4 +1,4 @@
-export const SPA_REDIRECT_QUERY_KEY = "__rv_redirect";
+export const SPA_REDIRECT_QUERY_KEY = "__skopos_redirect";
 
 /**
  * Normalizes a Vite base URL to always start and end with `/`.
@@ -47,7 +47,7 @@ export function buildSpaRedirectTarget(
 }
 
 /**
- * Validates and restores a `?__rv_redirect=` parameter into an app-relative URL.
+ * Validates and restores a `?__skopos_redirect=` parameter into an app-relative URL.
  */
 export function resolveRestoredSpaUrl(
   search: string,
@@ -82,7 +82,7 @@ export function escapeHtml(value: string): string {
  */
 export function generate404Html(baseUrl: string, siteTitle: string): string {
   const normalizedBase = normalizeSpaBaseUrl(baseUrl);
-  const safeTitle = escapeHtml(siteTitle.trim() !== "" ? siteTitle.trim() : "Repo-Viewer");
+  const safeTitle = escapeHtml(siteTitle.trim() !== "" ? siteTitle.trim() : "Skopos");
   const safeBaseHref = escapeHtml(normalizedBase);
 
   return `<!doctype html>

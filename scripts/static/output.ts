@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const SNAPSHOT_MARKER = ".repo-viewer-static-snapshot";
-const MARKER_CONTENT = "repo-viewer-static-snapshot-v1\n";
+const SNAPSHOT_MARKER = ".skopos-static-snapshot";
+const MARKER_CONTENT = "skopos-static-snapshot-v1\n";
 const RESERVED_PATHS = new Set(["api", "assets", "initial-content", "pwa"]);
 
 export function resolveStaticOutputPath(raw: string): string {
