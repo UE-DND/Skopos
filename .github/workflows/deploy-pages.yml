@@ -1,4 +1,4 @@
-name: Deploy Repo-Viewer to GitHub Pages
+name: Deploy Skopos to GitHub Pages
 
 on:
   release:
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   resolve-release:
     if: >-
-      github.repository == 'UE-DND/Repo-Viewer' &&
+      github.repository == 'UE-DND/Skopos' &&
       startsWith(github.event.release.tag_name, 'v') &&
       !github.event.release.prerelease &&
       !github.event.release.draft
@@ -64,8 +64,8 @@ jobs:
       - name: Build static site
         env:
           DATA_MODE: static
-          BASE_PATH: /Repo-Viewer/
-          GITHUB_REPO: UE-DND/Repo-Viewer@${{ env.RELEASE_TAG }}
+          BASE_PATH: /Skopos/
+          GITHUB_REPO: UE-DND/Skopos@${{ env.RELEASE_TAG }}
           STATIC_SOURCE: local
           STATIC_MAX_FILE_SIZE: ${{ vars.STATIC_MAX_FILE_SIZE }}
           DOWNLOAD_PROXY_URL: ${{ vars.DOWNLOAD_PROXY_URL }}
@@ -77,10 +77,10 @@ jobs:
           import assert from "node:assert/strict";
           import { existsSync, readFileSync } from "node:fs";
           import { join } from "node:path";
-          import { loadRepoViewerConfigFile } from "./scripts/utils/env.ts";
+          import { loadSkoposConfigFile } from "./scripts/utils/env.ts";
           import { resolveStaticBuildConfig } from "./src/shared/repoConfig.ts";
 
-          const fileConfig = loadRepoViewerConfigFile(process.cwd());
+          const fileConfig = loadSkoposConfigFile(process.cwd());
           const { staticBasePath } = resolveStaticBuildConfig({ env: process.env, fileConfig });
           const manifestPath = join("dist", staticBasePath.slice(1), "manifest.json");
           const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
