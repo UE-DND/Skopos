@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="public/icon.svg" width="108" />
+
 # Skopos
 
 基于 Material 设计风格的 GitHub 仓库浏览应用

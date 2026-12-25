@@ -1,6 +1,43 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg width="512" height="512" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-  <!-- @mui/icons-material/FolderOutlined · CQUT brand colors -->
-  <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8z" fill="#055088"/>
-  <path d="m9.17 6 2 2H20v10H4V6z" fill="#DCEEF5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <title>Skopos</title>
+  <defs>
+    <linearGradient id="tile-bg" x1="54" y1="0.5" x2="54" y2="107.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" />
+      <stop offset="1" stop-color="#F3F7FC" />
+    </linearGradient>
+    <linearGradient id="lower-ribbon" x1="20.5" y1="56" x2="67" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#08B9AE" />
+      <stop offset="1" stop-color="#087FE0" />
+    </linearGradient>
+    <linearGradient id="lens-grad" x1="43.8" y1="48.3" x2="64.1" y2="68.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0068B7" />
+      <stop offset="1" stop-color="#087FE0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Continuous macOS squircle tile -->
+  <path
+    id="icon-background"
+    d="M26.50 0.50 H81.50 C96.91 0.50 107.50 11.09 107.50 26.50 V81.50 C107.50 96.91 96.91 107.50 81.50 107.50 H26.50 C11.09 107.50 0.50 96.91 0.50 81.50 V26.50 C0.50 11.09 11.09 0.50 26.50 0.50 Z"
+    fill="url(#tile-bg)"
+    stroke="#CBD7E6"
+    stroke-opacity="0.72"
+    stroke-width="0.8"
+  />
+
+  <!-- Outer repository folder ribbon frame -->
+  <g fill="none" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path
+      d="M20.5 55.5V36A10 10 0 0 1 30.5 26H41.5C47.5 26 51.5 34.5 57.5 34.5H77.5A10 10 0 0 1 87.5 44.5V48"
+      stroke="#087FE0"
+    />
+    <path d="M20.5 55.5V72A10 10 0 0 0 30.5 82H68.5" stroke="url(#lower-ribbon)" />
+    <path d="M66.5 82H77.5A10 10 0 0 0 87.5 72V67" stroke="#E6AD45" />
+  </g>
+
+  <!-- Inner viewing lens (Skopos) -->
+  <g fill="none" stroke="url(#lens-grad)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="52" cy="56.5" r="8.2" />
+    <path d="M57.8 62.3L64.1 68.6" />
+  </g>
 </svg>
