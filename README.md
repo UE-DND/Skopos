@@ -1,12 +1,10 @@
 <div align="center">
 
-# Repo-Viewer
+# Skopos
 
 基于 Material 设计风格的 GitHub 仓库浏览应用
 
-**[Ask DeepWiki](https://deepwiki.com/UE-DND/Repo-Viewer)**
-
-![Preview Dark](.github/assets/dark.png)
+**[Ask DeepWiki](https://deepwiki.com/UE-DND/Skopos)**
 
 </div>
 
@@ -19,9 +17,9 @@
 
 ## 配置方式
 
-配置按 `环境变量 > repo-viewer.config.json > 内置默认值` 合并，完整字段与按场景示例见 [配置指南](docs/configuration.md)：
+配置按 `环境变量 > skopos.config.json > 内置默认值` 合并，完整字段与按场景示例见 [配置指南](docs/configuration.md)：
 
-- **[repo-viewer.config.json](repo-viewer.config.json)**：站点展示、首页过滤、预览与静态打包等非敏感配置（可提交至 Git，含 Schema 校验）。
+- **[skopos.config.json](skopos.config.json)**：站点展示、首页过滤、预览与静态打包等非敏感配置（可提交至 Git，含 Schema 校验）。
 - **环境变量**（模板见 [.env.example](.env.example)）：`GITHUB_REPO`、`GITHUB_TOKEN`、`DATA_MODE`、`BASE_PATH` 等环境差异与密钥配置。
 
 ## 部署指南
@@ -30,7 +28,7 @@
 
 ### 静态模式（GitHub Pages / Cloudflare Pages / 自托管）
 
-- **GitHub Pages**：发布标为 Latest 的正式 Release（`v*` 标签）时，[部署工作流](.github/workflows/deploy-pages.yml) 会自动构建并发布到 [ue-dnd.github.io/Repo-Viewer/](https://ue-dnd.github.io/Repo-Viewer/)。
+- **GitHub Pages**：发布标为 Latest 的正式 Release（`v*` 标签）时，[部署工作流](.github/workflows/deploy-pages.yml) 会自动构建并发布到 [ue-dnd.github.io/Skopos/](https://ue-dnd.github.io/Skopos/)。
 - **自行构建**：构建产物位于 `dist/`，可直接部署至任意静态托管平台：
 
 ```bash
