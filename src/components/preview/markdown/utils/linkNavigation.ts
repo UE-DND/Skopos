@@ -65,7 +65,7 @@ export function resolveDocumentLink(
 }
 
 export function headingId(anchor: string): string {
-  return `rv-md-${anchor}`;
+  return `skopos-md-${anchor}`;
 }
 
 interface MarkdownNode {

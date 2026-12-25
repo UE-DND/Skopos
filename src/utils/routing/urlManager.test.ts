@@ -93,9 +93,9 @@ describe("urlManager special character handling flow", () => {
       preview: "File %23.md",
       anchor: "配置",
     };
-    const href = buildRepoHref(route, "/Repo-Viewer/");
-    expect(href).toBe("/Repo-Viewer/docs/a%3Fb?anchor=%E9%85%8D%E7%BD%AE#preview=File%20%2523.md");
-    currentUrl = new URL(href.slice("/Repo-Viewer".length), currentUrl);
+    const href = buildRepoHref(route, "/Skopos/");
+    expect(href).toBe("/Skopos/docs/a%3Fb?anchor=%E9%85%8D%E7%BD%AE#preview=File%20%2523.md");
+    currentUrl = new URL(href.slice("/Skopos".length), currentUrl);
     expect(readRepoRoute()).toEqual(route);
   });
 

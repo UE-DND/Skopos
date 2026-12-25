@@ -17,14 +17,14 @@ const BASE_CACHE_CONFIG: Omit<CacheConfig, "defaultTTL" | "storageKey"> = {
 const CONTENT_CACHE_CONFIG: CacheConfig = {
   ...BASE_CACHE_CONFIG,
   defaultTTL: 10 * 60 * 1000,
-  storageKey: "repo_viewer_content_cache_v2",
+  storageKey: "skopos_content_cache",
 };
 
 const FILE_CACHE_CONFIG: CacheConfig = {
   ...BASE_CACHE_CONFIG,
   defaultTTL: 30 * 60 * 1000,
   maxTTL: 2 * 60 * 60 * 1000,
-  storageKey: "repo_viewer_file_cache_v2",
+  storageKey: "skopos_file_cache",
 };
 
 class CacheManagerImpl {

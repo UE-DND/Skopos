@@ -31,7 +31,7 @@ export default function Footer() {
       {t("ui.footer.presentedBy")}{" "}
       <Link
         color="primary"
-        href="https://github.com/CQUT-OpenProject/Repo-Viewer"
+        href="https://github.com/UE-DND/Skopos"
         target="_blank"
         rel="noopener"
         sx={{
@@ -40,7 +40,7 @@ export default function Footer() {
           "&:hover": { color: theme.palette.primary.dark, textDecoration: "none" },
         }}
       >
-        RepoViewer
+        Skopos
       </Link>
       {version !== "" && <> {version}</>}
     </>

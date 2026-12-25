@@ -22,7 +22,7 @@ const SAMPLE_MANIFEST: StaticRepoManifest = {
   maxFileSize: 2 * 1024 * 1024,
   repo: {
     owner: "UE-DND",
-    name: "Repo-Viewer",
+    name: "Skopos",
     defaultBranch: "master",
   },
   branches: {
@@ -93,7 +93,7 @@ const MASTER_TREE: StaticBranchTreePayload = {
       sha: "f3",
       size: 50_000_000,
       storage: "remote",
-      remoteUrl: "https://raw.githubusercontent.com/UE-DND/Repo-Viewer/mastersha/docs/video.mp4",
+      remoteUrl: "https://raw.githubusercontent.com/UE-DND/Skopos/mastersha/docs/video.mp4",
     },
     {
       name: "weights.bin",
@@ -102,7 +102,7 @@ const MASTER_TREE: StaticBranchTreePayload = {
       sha: "f4",
       size: 99_000_000,
       storage: "lfs",
-      remoteUrl: "https://raw.githubusercontent.com/UE-DND/Repo-Viewer/master/docs/weights.bin",
+      remoteUrl: "https://raw.githubusercontent.com/UE-DND/Skopos/master/docs/weights.bin",
     },
   ],
 };
@@ -138,7 +138,7 @@ describe("staticDataProvider", () => {
 
     await expect(staticDataProvider.getRepoInfo()).resolves.toEqual({
       repoOwner: "UE-DND",
-      repoName: "Repo-Viewer",
+      repoName: "Skopos",
       repoBranch: "master",
     });
     await expect(staticDataProvider.getBranchTree("dev")).resolves.toBeNull();

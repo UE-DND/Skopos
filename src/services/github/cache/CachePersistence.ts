@@ -56,7 +56,7 @@ export function isValidIndexedDBRecord(value: unknown): value is IndexedDBCacheR
 }
 
 export const buildDbName = (storageKey: string): string =>
-  `RepoViewerCache_${storageKey.replace(/[^a-zA-Z0-9]/g, "_")}`;
+  `SkoposCache_${storageKey.replace(/[^a-zA-Z0-9]/g, "_")}`;
 
 function runStoreRequest<T, R = unknown>(
   db: IDBDatabase,

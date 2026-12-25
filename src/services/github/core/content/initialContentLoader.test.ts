@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 vi.mock("@/config", () => ({
   getGithubConfig: () => ({
     repoOwner: "octo",
-    repoName: "repo-viewer",
+    repoName: "skopos",
     repoBranch: "main",
   }),
 }));
@@ -48,7 +48,7 @@ describe("initialContentLoader", () => {
             generatedAt: "2026-03-15T00:00:00.000Z",
             repo: {
               owner: "octo",
-              name: "repo-viewer",
+              name: "skopos",
             },
             branches: {
               main: {
@@ -68,7 +68,7 @@ describe("initialContentLoader", () => {
             branch: "main",
             repo: {
               owner: "octo",
-              name: "repo-viewer",
+              name: "skopos",
             },
             directories: [
               {
@@ -96,7 +96,7 @@ describe("initialContentLoader", () => {
       branch: "main",
       repo: {
         owner: "octo",
-        name: "repo-viewer",
+        name: "skopos",
       },
       directories: [
         {
@@ -124,7 +124,7 @@ describe("initialContentLoader", () => {
             generatedAt: "2026-03-15T00:00:00.000Z",
             repo: {
               owner: "OCTO",
-              name: "REPO-VIEWER",
+              name: "SKOPOS",
             },
             branches: {
               main: {
@@ -144,7 +144,7 @@ describe("initialContentLoader", () => {
             branch: "main",
             repo: {
               owner: "OCTO",
-              name: "REPO-VIEWER",
+              name: "SKOPOS",
             },
             directories: [{ path: "", contents: [] }],
             files: [],

@@ -10,31 +10,31 @@ import {
 
 describe("basePath", () => {
   it("normalizes configured base urls", () => {
-    expect(normalizeBaseUrl("repo-viewer")).toBe("/repo-viewer/");
-    expect(normalizeBaseUrl("/repo-viewer")).toBe("/repo-viewer/");
-    expect(normalizeBaseUrl("/repo-viewer/")).toBe("/repo-viewer/");
+    expect(normalizeBaseUrl("skopos")).toBe("/skopos/");
+    expect(normalizeBaseUrl("/skopos")).toBe("/skopos/");
+    expect(normalizeBaseUrl("/skopos/")).toBe("/skopos/");
     expect(normalizeBaseUrl("/")).toBe("/");
   });
 
   it("builds app-local paths with base prefix", () => {
-    expect(getAppBasePath("/repo-viewer/")).toBe("/repo-viewer");
-    expect(buildAppPath("", "/repo-viewer/")).toBe("/repo-viewer/");
-    expect(buildAppPath("docs/guide", "/repo-viewer/")).toBe("/repo-viewer/docs/guide");
-    expect(buildAppPath("/docs/guide", "/repo-viewer/")).toBe("/repo-viewer/docs/guide");
+    expect(getAppBasePath("/skopos/")).toBe("/skopos");
+    expect(buildAppPath("", "/skopos/")).toBe("/skopos/");
+    expect(buildAppPath("docs/guide", "/skopos/")).toBe("/skopos/docs/guide");
+    expect(buildAppPath("/docs/guide", "/skopos/")).toBe("/skopos/docs/guide");
   });
 
   it("strips the configured base from window pathname values", () => {
-    expect(stripBasePath("/repo-viewer/docs/guide", "/repo-viewer/")).toBe("/docs/guide");
-    expect(stripBasePath("/repo-viewer", "/repo-viewer/")).toBe("/");
-    expect(stripBasePath("/docs/guide", "/repo-viewer/")).toBe("/docs/guide");
+    expect(stripBasePath("/skopos/docs/guide", "/skopos/")).toBe("/docs/guide");
+    expect(stripBasePath("/skopos", "/skopos/")).toBe("/");
+    expect(stripBasePath("/docs/guide", "/skopos/")).toBe("/docs/guide");
   });
 
   it("builds absolute app urls from the configured base", () => {
     expect(
       buildAbsoluteAppUrl("assets/manifest.json", {
-        baseUrl: "/repo-viewer/",
+        baseUrl: "/skopos/",
         origin: "https://example.com",
       }),
-    ).toBe("https://example.com/repo-viewer/assets/manifest.json");
+    ).toBe("https://example.com/skopos/assets/manifest.json");
   });
 });

@@ -32,7 +32,7 @@ export default function PageSEO({
   let description = site.description;
   if (trimmedPath.length > 0 || trimmedTitle.length > 0) {
     const label = trimmedTitle || (/([^/]+)$/.exec(trimmedPath)?.[1] ?? trimmedPath);
-    pageTitle = `${label} | Repo-Viewer`;
+    pageTitle = `${label} | Skopos`;
     description = isDirectory
       ? t("ui.seo.directoryDescription", { path: trimmedPath || t("ui.seo.repository") })
       : t("ui.seo.fileDescription", { path: trimmedPath || t("ui.seo.file") }) +
