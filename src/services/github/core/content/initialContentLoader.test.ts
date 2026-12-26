@@ -1,164 +1,77 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
-vi.mock("@/config", () => ({
-  getGithubConfig: () => ({
-    repoOwner: "octo",
-    repoName: "skopos",
-    repoBranch: "main",
-  }),
-}));
-
-vi.mock("@/utils/logging/logger", () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  },
-}));
-
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { loadInitialContentPayload } from "./initialContentLoader";
 
-describe("initialContentLoader", () => {
-  beforeEach(() => {
-    vi.unstubAllGlobals();
+vi.mock(import("@/config"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getGithubConfig: () => ({ repoOwner: "octo", repoName: "skopos", repoBranch: "main" }),
+}));
+
+const header = { version: 1, generatedAt: "2026-01-01", repo: { owner: "OCTO", name: "Skopos" } };
+const manifest = { ...header, branches: { main: { payloadPath: "/initial-content/main.json" } } };
+const payload = { ...header, branch: "main", directories: [], files: [] };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it("loads the configured branch and normalizes off-site submodules like live listings", async () => {
+  const submodule = {
+    name: "vendor",
+    path: "vendor",
+    type: "file",
+    sha: "abc",
+    download_url: null,
+    url: "https://api.github.com/example",
+  };
+  const entry = {
+    ...submodule,
+    git_url: null,
+    html_url: null,
+    _links: { git: null, html: null, self: submodule.url },
+  };
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/initial-content/manifest.json") {
+      return Response.json(manifest);
+    }
+    if (url === "/initial-content/main.json") {
+      return Response.json({
+        ...payload,
+        directories: [{ path: "", contents: [entry] }],
+        metadata: { allowReadmeHydration: true },
+      });
+    }
+    return new Response(null, { status: 404 });
   });
+  await expect(loadInitialContentPayload()).resolves.toEqual({
+    ...payload,
+    directories: [{ path: "", contents: [submodule] }],
+    metadata: { allowReadmeHydration: true },
+  });
+});
 
-  it("returns null when manifest is missing", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 404 }));
-    vi.stubGlobal("fetch", fetchMock);
+it.each([
+  { generatedAt: "2025-12-31" },
+  { repo: { owner: "octo", name: "other" } },
+  { branch: "Main" },
+  { directories: [{ path: "", contents: [null] }] },
+])("rejects inconsistent or corrupt preloaded content %j", async (patch) => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(manifest))
+      .mockResolvedValueOnce(Response.json({ ...payload, ...patch })),
+  );
+  await expect(loadInitialContentPayload()).resolves.toBeNull();
+});
 
-    await expect(loadInitialContentPayload()).resolves.toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/initial-content/manifest.json", {
-      method: "GET",
-      signal: null,
+it("never requests a payload outside the preloaded files directory", async () => {
+  vi.stubGlobal("fetch", async (url: string) => {
+    expect(url).toBe("/initial-content/manifest.json");
+    return Response.json({
+      ...manifest,
+      branches: { main: { payloadPath: "/initial-content/../config.json" } },
     });
   });
-
-  it("loads payload for the configured branch", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url =
-        input instanceof URL ? input.toString() : typeof input === "string" ? input : input.url;
-
-      if (url === "/initial-content/manifest.json") {
-        return new Response(
-          JSON.stringify({
-            version: 1,
-            generatedAt: "2026-03-15T00:00:00.000Z",
-            repo: {
-              owner: "octo",
-              name: "skopos",
-            },
-            branches: {
-              main: {
-                payloadPath: "/initial-content/main.json",
-              },
-            },
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (url === "/initial-content/main.json") {
-        return new Response(
-          JSON.stringify({
-            version: 1,
-            generatedAt: "2026-03-15T00:00:00.000Z",
-            branch: "main",
-            repo: {
-              owner: "octo",
-              name: "skopos",
-            },
-            directories: [
-              {
-                path: "",
-                contents: [],
-              },
-            ],
-            files: [],
-            metadata: {
-              allowReadmeHydration: true,
-            },
-          }),
-          { status: 200 },
-        );
-      }
-
-      return new Response(null, { status: 404 });
-    });
-
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(loadInitialContentPayload()).resolves.toEqual({
-      version: 1,
-      generatedAt: "2026-03-15T00:00:00.000Z",
-      branch: "main",
-      repo: {
-        owner: "octo",
-        name: "skopos",
-      },
-      directories: [
-        {
-          path: "",
-          contents: [],
-        },
-      ],
-      files: [],
-      metadata: {
-        allowReadmeHydration: true,
-      },
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("allows case-insensitive repo owner and name matching", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url =
-        input instanceof URL ? input.toString() : typeof input === "string" ? input : input.url;
-
-      if (url === "/initial-content/manifest.json") {
-        return new Response(
-          JSON.stringify({
-            version: 1,
-            generatedAt: "2026-03-15T00:00:00.000Z",
-            repo: {
-              owner: "OCTO",
-              name: "SKOPOS",
-            },
-            branches: {
-              main: {
-                payloadPath: "/initial-content/main.json",
-              },
-            },
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (url === "/initial-content/main.json") {
-        return new Response(
-          JSON.stringify({
-            version: 1,
-            generatedAt: "2026-03-15T00:00:00.000Z",
-            branch: "main",
-            repo: {
-              owner: "OCTO",
-              name: "SKOPOS",
-            },
-            directories: [{ path: "", contents: [] }],
-            files: [],
-          }),
-          { status: 200 },
-        );
-      }
-
-      return new Response(null, { status: 404 });
-    });
-
-    vi.stubGlobal("fetch", fetchMock);
-
-    const payload = await loadInitialContentPayload();
-    expect(payload).not.toBeNull();
-  });
+  await expect(loadInitialContentPayload()).resolves.toBeNull();
 });

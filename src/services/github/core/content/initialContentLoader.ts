@@ -1,70 +1,66 @@
+import { z } from "zod";
 import { getGithubConfig } from "@/config";
 import type { InitialContentHydrationPayload } from "@/types";
 import { logger } from "@/utils/logging/logger";
+import { isAbortError, throwIfAborted } from "@/utils/network/abort";
+import { assertGitHubContentsPayload } from "@/utils/network/apiResponseGuards";
 import { buildAbsoluteAppUrl } from "@/utils/routing/basePath";
+import {
+  safeValidateGitHubContentsResponse,
+  transformGitHubContentsResponse,
+} from "../../schemas/apiSchemas";
 
-interface InitialContentManifest {
-  version: number;
-  generatedAt: string;
-  repo: { owner: string; name: string };
-  branches: Record<string, { payloadPath: string }>;
-}
+const header = {
+  version: z.literal(1),
+  generatedAt: z.string().min(1),
+  repo: z.object({ owner: z.string(), name: z.string() }),
+};
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const manifestSchema = z.object({
+  ...header,
+  branches: z.record(z.string(), z.object({ payloadPath: z.string() })),
+});
 
-const hasValidRepoHeader = (v: Record<string, unknown>): boolean =>
-  typeof v["version"] === "number" &&
-  typeof v["generatedAt"] === "string" &&
-  isRecord(v["repo"]) &&
-  typeof v["repo"]["owner"] === "string" &&
-  typeof v["repo"]["name"] === "string";
+const payloadSchema = z.object({
+  ...header,
+  branch: z.string(),
+  directories: z.array(z.object({ path: z.string(), contents: z.array(z.unknown()) })),
+  files: z.array(
+    z.object({
+      path: z.string(),
+      content: z.string(),
+      encoding: z.enum(["utf-8", "base64"]).exactOptional(),
+      sha: z.string().exactOptional(),
+      downloadUrl: z.string().nullable().exactOptional(),
+    }),
+  ),
+  metadata: z.record(z.string(), z.unknown()).exactOptional(),
+});
 
-const isInitialContentManifest = (v: unknown): v is InitialContentManifest =>
-  isRecord(v) &&
-  hasValidRepoHeader(v) &&
-  isRecord(v["branches"]) &&
-  Object.values(v["branches"]).every((e) => isRecord(e) && typeof e["payloadPath"] === "string");
-
-const isInitialContentPayload = (v: unknown): v is InitialContentHydrationPayload =>
-  isRecord(v) &&
-  hasValidRepoHeader(v) &&
-  typeof v["branch"] === "string" &&
-  Array.isArray(v["directories"]) &&
-  Array.isArray(v["files"]) &&
-  v["directories"].every(
-    (d) => isRecord(d) && typeof d["path"] === "string" && Array.isArray(d["contents"]),
-  );
-
-async function fetchValidatedJson<T>(
-  path: string,
-  guard: (v: unknown) => v is T,
-  label: string,
-  signal?: AbortSignal,
-): Promise<T | null> {
+async function fetchInitialJson(path: string, signal?: AbortSignal): Promise<unknown> {
+  throwIfAborted(signal);
   try {
     const response = await fetch(buildAbsoluteAppUrl(path), {
       method: "GET",
       signal: signal ?? null,
     });
-    if (response.status === 404) {
-      logger.debug(`[InitialContent] ${label} not found, skipping preload.`);
-      return null;
-    }
     if (!response.ok) {
-      logger.warn(`[InitialContent] Failed to fetch ${label}: ${response.status}`);
+      void response.body?.cancel().catch(() => {});
+      logger.debug(`[InitialContent] Skipping ${path}: HTTP ${response.status}`);
       return null;
     }
     const data: unknown = await response.json();
-    if (!guard(data)) {
-      logger.warn(`[InitialContent] ${label} validation failed.`);
-      return null;
-    }
+    throwIfAborted(signal);
     return data;
   } catch (error) {
-    logger.warn(
-      `[InitialContent] ${label} fetch failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    return null;
+    if (isAbortError(error)) {
+      throw error;
+    }
+    if (error instanceof TypeError || error instanceof SyntaxError) {
+      logger.warn(`[InitialContent] Failed to read ${path}`, error);
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -76,37 +72,36 @@ export async function loadInitialContentPayload(
     repo.owner.toLowerCase() === repoOwner.toLowerCase() &&
     repo.name.toLowerCase() === repoName.toLowerCase();
 
-  const manifest = await fetchValidatedJson(
-    "/initial-content/manifest.json",
-    isInitialContentManifest,
-    "Manifest",
-    signal,
-  );
-  if (manifest === null) {
+  const manifest = await fetchInitialJson("/initial-content/manifest.json", signal);
+  if (
+    !manifestSchema.validate(manifest) ||
+    !matchesRepo(manifest.repo) ||
+    !Object.hasOwn(manifest.branches, repoBranch)
+  ) {
     return null;
   }
-  if (!matchesRepo(manifest.repo)) {
-    logger.warn("[InitialContent] Manifest repo mismatch, skipping preload.");
-    return null;
-  }
-
   const entry = manifest.branches[repoBranch];
-  if (entry === undefined) {
+  if (entry === undefined || !/^\/initial-content\/[^/\\?#]+\.json$/u.test(entry.payloadPath)) {
+    return null;
+  }
+  const payload = await fetchInitialJson(entry.payloadPath, signal);
+  if (
+    !payloadSchema.validate(payload) ||
+    payload.generatedAt !== manifest.generatedAt ||
+    payload.branch !== repoBranch ||
+    !matchesRepo(payload.repo)
+  ) {
     return null;
   }
 
-  const payload = await fetchValidatedJson(
-    entry.payloadPath,
-    isInitialContentPayload,
-    "Payload",
-    signal,
-  );
-  if (payload === null) {
-    return null;
+  const directories: InitialContentHydrationPayload["directories"] = [];
+  for (const { path, contents } of payload.directories) {
+    assertGitHubContentsPayload(contents);
+    const result = safeValidateGitHubContentsResponse(contents);
+    if (!result.success) {
+      return null;
+    }
+    directories.push({ path, contents: transformGitHubContentsResponse(result.data) });
   }
-  if (payload.branch !== repoBranch || !matchesRepo(payload.repo)) {
-    logger.warn("[InitialContent] Payload repo or branch mismatch, skipping preload.");
-    return null;
-  }
-  return payload;
+  return { ...payload, directories };
 }

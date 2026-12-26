@@ -5,14 +5,25 @@ const GitHubContentItemSchema = z.object({
   name: z.string(),
   path: z.string(),
   sha: z.string(),
-  size: z.number().optional(),
+  size: z.int().nonnegative().exactOptional(),
   url: z.string(),
-  html_url: z.string(),
-  git_url: z.string(),
+  html_url: z.string().nullable(),
+  git_url: z.string().nullable(),
   download_url: z.string().nullable(),
   type: z.enum(["file", "dir"]),
-  _links: z.object({ self: z.string(), git: z.string(), html: z.string() }).optional(),
+  _links: z
+    .object({ self: z.string(), git: z.string().nullable(), html: z.string().nullable() })
+    .optional(),
 });
+
+export const CachedDirectorySchema = z.array(
+  z.object({
+    ...GitHubContentItemSchema.shape,
+    html_url: z.string().exactOptional(),
+    git_url: z.string().exactOptional(),
+    url: z.string().exactOptional(),
+  }),
+);
 
 const GitHubContentsResponseSchema = z.union([
   GitHubContentItemSchema,
@@ -31,8 +42,17 @@ export function safeValidateGitHubContentsResponse(
     : { success: false, error: result.error.message };
 }
 
-function transformItem({ _links: _ignored, size, ...rest }: GitHubContentItem): GitHubContent {
-  return size !== undefined ? { ...rest, size } : rest;
+function transformItem({
+  _links: _ignored,
+  html_url,
+  git_url,
+  ...rest
+}: GitHubContentItem): GitHubContent {
+  return {
+    ...rest,
+    ...(html_url !== null ? { html_url } : {}),
+    ...(git_url !== null ? { git_url } : {}),
+  };
 }
 
 export function transformGitHubContentsResponse(
