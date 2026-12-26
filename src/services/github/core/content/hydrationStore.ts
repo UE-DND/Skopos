@@ -1,24 +1,22 @@
-// noinspection HttpUrlsUsage
-
 import type {
   GitHubContent,
   InitialContentFileEntry,
   InitialContentHydrationPayload,
 } from "@/types";
 import { logger } from "@/utils/logging/logger";
+import { isAbortError, throwIfAborted } from "@/utils/network/abort";
 import { filterAndNormalizeGitHubContents } from "../../schemas/apiSchemas";
-import { storeDirectoryContents, storeFileContent } from "./cacheState";
 import { loadInitialContentPayload } from "./initialContentLoader";
 import { normalizeDirectoryPath, normalizeFilePath } from "./pathUtils";
 
 export const INITIAL_CONTENT_EXCLUDE_FILES = [".gitkeep", "Thumbs.db", ".DS_Store"] as const;
 const PRELOAD_TIMEOUT_MS = 800;
 
-let pendingPreload: { branch: string; task: Promise<void> } | null = null;
-const initialDirectoryStore = new Map<string, GitHubContent[]>();
-const initialFileStore = new Map<string, string>();
-let initialHydrationMeta: { branch: string; repoOwner: string; repoName: string } | null = null;
-let allowReadmeHydration = false;
+let pendingPreload: { branch: string; controller: AbortController; task: Promise<void> } | null =
+  null;
+const directories = new Map<string, GitHubContent[]>();
+const files = new Map<string, InitialContentFileEntry>();
+let meta: { branch: string; repoOwner: string; repoName: string } | null = null;
 
 export function prepareInitialContent(branch: string): void {
   if (pendingPreload !== null) {
@@ -26,48 +24,30 @@ export function prepareInitialContent(branch: string): void {
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), PRELOAD_TIMEOUT_MS);
-  pendingPreload = {
-    branch,
-    task: loadInitialContentPayload(controller.signal)
-      .then(hydrateInitialContent)
-      .finally(() => {
-        clearTimeout(timeout);
+  const task = loadInitialContentPayload(controller.signal)
+    .then((payload) => {
+      if (!controller.signal.aborted) {
+        hydrateInitialContent(payload);
+      }
+    })
+    .catch((error: unknown) => {
+      if (!isAbortError(error)) {
+        logger.warn("ContentHydration: 首屏预载失败", error);
+      }
+    })
+    .finally(() => {
+      clearTimeout(timeout);
+      if (pendingPreload?.controller === controller) {
         pendingPreload = null;
-      }),
-  };
+      }
+    });
+  pendingPreload = { branch, controller, task };
 }
 
-function extractPathFromFileUrl(fileUrl: string): string | null {
-  if (initialHydrationMeta === null) {
-    return null;
-  }
-  const { repoOwner, repoName, branch } = initialHydrationMeta;
-  if (repoOwner === "" || repoName === "" || branch === "") {
-    return null;
-  }
-
-  const queryHashIdx = fileUrl.search(/[?#]/u);
-  const sanitized = queryHashIdx === -1 ? fileUrl : fileUrl.slice(0, queryHashIdx);
-  const targetPrefix = `${repoOwner}/${repoName}/${branch}/`.toLowerCase();
-  const lower = sanitized.toLowerCase();
-
-  for (const hostPrefix of [
-    "https://raw.githubusercontent.com/",
-    "http://raw.githubusercontent.com/",
-    "/github-raw/",
-  ]) {
-    const marker = `${hostPrefix}${targetPrefix}`;
-    const idx = hostPrefix.startsWith("/")
-      ? lower.startsWith(marker)
-        ? 0
-        : -1
-      : lower.indexOf(marker);
-    if (idx !== -1) {
-      const rest = sanitized.slice(idx + marker.length);
-      return rest !== "" ? normalizeFilePath(decodeURIComponent(rest)) : null;
-    }
-  }
-  return null;
+export function clearInitialContent(): void {
+  pendingPreload?.controller.abort();
+  pendingPreload = null;
+  hydrateInitialContent(null);
 }
 
 function decodeInitialFileContent(entry: InitialContentFileEntry): string | null {
@@ -82,84 +62,102 @@ function decodeInitialFileContent(entry: InitialContentFileEntry): string | null
   }
 }
 
-function clearMetaIfDrained(): void {
-  if (
-    initialHydrationMeta !== null &&
-    initialDirectoryStore.size === 0 &&
-    initialFileStore.size === 0
-  ) {
-    initialHydrationMeta = null;
-    allowReadmeHydration = false;
-  }
-}
-
 export async function consumeHydratedDirectory(
   path: string,
   branch: string,
-  cacheKey: string,
+  signal?: AbortSignal,
 ): Promise<GitHubContent[] | null> {
-  if (path === "" && pendingPreload?.branch === branch) {
+  const key = normalizeDirectoryPath(path);
+  if (key === "/" && pendingPreload?.branch === branch) {
     await pendingPreload.task;
   }
-  if (initialHydrationMeta?.branch !== branch) {
+  throwIfAborted(signal);
+  if (meta?.branch !== branch) {
     return null;
   }
-
-  const key = `${branch}::dir::${normalizeDirectoryPath(path)}`;
-  const contents = initialDirectoryStore.get(key);
-  if (contents === undefined) {
-    return null;
-  }
-
-  initialDirectoryStore.delete(key);
-  await storeDirectoryContents(cacheKey, contents);
-  clearMetaIfDrained();
-  return contents;
+  const contents = directories.get(key);
+  directories.delete(key);
+  return contents ?? null;
 }
 
-export async function consumeHydratedFile(
+function rawFilePath(url: URL, repoOwner: string, repoName: string, branch: string): string | null {
+  if (
+    url.origin !== "https://raw.githubusercontent.com" &&
+    url.origin !== "http://raw.githubusercontent.com"
+  ) {
+    return null;
+  }
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname.slice(1));
+  } catch (error) {
+    if (error instanceof URIError) {
+      return null;
+    }
+    throw error;
+  }
+
+  const prefix = `${repoOwner}/${repoName}/`;
+  if (
+    path.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase() ||
+    !path.startsWith(`${branch}/`, prefix.length)
+  ) {
+    return null;
+  }
+  return path.slice(prefix.length + branch.length + 1);
+}
+
+export function consumeHydratedFile(
   fileUrl: string,
   branch: string,
-  cacheKey: string,
-): Promise<string | null> {
-  if (initialHydrationMeta?.branch !== branch) {
+  sha?: string,
+  targetPath?: string,
+): string | null {
+  if (meta?.branch !== branch || files.size === 0) {
     return null;
   }
-  const path = extractPathFromFileUrl(fileUrl);
-  if (path === null || path === "") {
+  // A renamed repository may have a different canonical name in GitHub's download URL.
+  const url = URL.parse(fileUrl.replace(/^\/github-raw\//u, "https://raw.githubusercontent.com/"));
+  if (url === null) {
     return null;
   }
-
-  const key = `${branch}::file::${path}`;
-  const content = initialFileStore.get(key);
-  if (content === undefined) {
+  const rawPath = rawFilePath(url, meta.repoOwner, meta.repoName, branch);
+  const key = targetPath ?? rawPath;
+  if (key === null) {
     return null;
   }
-
-  initialFileStore.delete(key);
-  await storeFileContent(cacheKey, content);
-  clearMetaIfDrained();
-  return content;
+  const entry = files.get(key);
+  if (
+    entry === undefined ||
+    (rawPath !== key && (sha === undefined || entry.downloadUrl !== fileUrl))
+  ) {
+    return null;
+  }
+  const version = sha ?? url.searchParams.get("v");
+  if (version !== null && version !== entry.sha) {
+    return null;
+  }
+  files.delete(key);
+  return decodeInitialFileContent(entry);
 }
 
 export function hydrateInitialContent(
   payload: InitialContentHydrationPayload | null | undefined,
 ): void {
+  directories.clear();
+  files.clear();
+  meta = null;
   if (payload === undefined || payload === null) {
-    allowReadmeHydration = false;
     return;
   }
 
-  initialDirectoryStore.clear();
-  initialFileStore.clear();
-
   const { branch, repo } = payload;
-  allowReadmeHydration = payload.metadata?.["allowReadmeHydration"] === true;
-  initialHydrationMeta = { branch, repoOwner: repo.owner, repoName: repo.name };
+  const allowReadmeHydration = payload.metadata?.["allowReadmeHydration"] === true;
+  meta = { branch, repoOwner: repo.owner, repoName: repo.name };
 
   for (const directory of payload.directories) {
-    initialDirectoryStore.set(
-      `${branch}::dir::${normalizeDirectoryPath(directory.path)}`,
+    directories.set(
+      normalizeDirectoryPath(directory.path),
       filterAndNormalizeGitHubContents(directory.contents, {
         excludeHidden: true,
         excludeFiles: INITIAL_CONTENT_EXCLUDE_FILES,
@@ -173,14 +171,8 @@ export function hydrateInitialContent(
       .slice(normalizedPath.lastIndexOf("/") + 1)
       .toLowerCase()
       .includes("readme");
-    if (normalizedPath === "" || (!allowReadmeHydration && isReadme)) {
-      continue;
-    }
-    const decoded = decodeInitialFileContent(file);
-    if (decoded !== null) {
-      initialFileStore.set(`${branch}::file::${normalizedPath}`, decoded);
+    if (normalizedPath !== "" && (allowReadmeHydration || !isReadme)) {
+      files.set(normalizedPath, file);
     }
   }
-
-  clearMetaIfDrained();
 }

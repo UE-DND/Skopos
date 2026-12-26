@@ -67,6 +67,7 @@ export function useReadmeContent(
         const content = await GitHub.Content.getFileContent(fileUrl, controller.signal, {
           branch: currentBranch,
           path: readmePath,
+          sha: readmeSha,
         });
         if (!controller.signal.aborted && currentPathRef.current === readmeDir) {
           setFetchState({ key: targetKey, branch: currentBranch, path: readmePath, content });

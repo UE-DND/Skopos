@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { clearFallbackCache } from "./cacheState";
+import { clearContentCacheState } from "./cacheState";
 import { getContents, getFileContent } from "./service";
 
 const { axiosGet, staticMode, snapshotId, staticContents } = vi.hoisted(() => ({
@@ -47,7 +47,7 @@ const target = { path: file.path, branch: "main" };
 
 beforeEach(() => {
   vi.resetAllMocks();
-  clearFallbackCache();
+  clearContentCacheState();
 });
 
 afterEach(() => {
@@ -93,6 +93,31 @@ describe("repository directories", () => {
     expect(signal.aborted).toBe(true);
     await expect(request).rejects.toMatchObject({ name: "AbortError" });
   });
+
+  it("keeps the newest refresh despite an intervening cache hit and a late response", async () => {
+    const started = Promise.withResolvers<void>();
+    const stale = Promise.withResolvers<{ data: unknown }>();
+    const fresh = { ...file, sha: "fresh" };
+    const refresh = Promise.withResolvers<{ data: unknown }>();
+    axiosGet
+      .mockResolvedValueOnce({ data: [file] })
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return stale.promise;
+      })
+      .mockReturnValueOnce(refresh.promise);
+    await getContents("");
+    const options = { forceRefresh: true };
+    const slow = getContents("", undefined, options);
+    await started.promise;
+    const latest = getContents("", undefined, options);
+    await expect(getContents("")).resolves.toEqual([file]);
+    refresh.resolve({ data: [fresh] });
+    await expect(latest).resolves.toEqual([fresh]);
+    stale.resolve({ data: [] });
+    await slow;
+    await expect(getContents("")).resolves.toEqual([fresh]);
+  });
 });
 
 describe("file previews", () => {
@@ -106,6 +131,19 @@ describe("file previews", () => {
       "from repository",
     );
     expect(requests).toEqual(["/api/github?action=getFileContent&path=file.md&branch=main"]);
+  });
+
+  it("uses the blob revision even if the download URL stays constant or its token changes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(new Response("one")).mockResolvedValueOnce(new Response("two")),
+    );
+    const first = { ...target, sha: "first" };
+    await expect(getFileContent(fileUrl, undefined, first)).resolves.toBe("one");
+    await expect(getFileContent(fileUrl, undefined, { ...target, sha: "second" })).resolves.toBe(
+      "two",
+    );
+    await expect(getFileContent(fileUrl + "?token=new", undefined, first)).resolves.toBe("one");
   });
 
   it("isolates different snapshots and API content for the same URL", async () => {
@@ -145,6 +183,27 @@ describe("file previews", () => {
       "https://proxy.example.com/raw.githubusercontent.com/octo/skopos/main/file.md",
       fileUrl,
     ]);
+  });
+
+  it("ignores late writes from requests started before a cache clear", async () => {
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementationOnce(() => {
+          started.resolve();
+          return pending.promise;
+        })
+        .mockResolvedValueOnce(new Response("fresh")),
+    );
+    const old = getFileContent(fileUrl);
+    await started.promise;
+    clearContentCacheState();
+    pending.resolve(new Response("stale"));
+    await expect(old).resolves.toBe("stale");
+    await expect(getFileContent(fileUrl)).resolves.toBe("fresh");
   });
 });
 

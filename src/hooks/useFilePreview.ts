@@ -33,9 +33,10 @@ export function useFilePreview(
   const path = item?.path;
   const downloadUrl = item?.download_url;
   const size = item?.size;
+  const sha = item?.sha ?? "";
   const textKey =
     type === "markdown" || type === "text"
-      ? JSON.stringify([branch, path, item?.sha, downloadUrl, size, retry])
+      ? JSON.stringify([branch, path, sha, downloadUrl, size, retry])
       : null;
 
   useEffect(() => {
@@ -65,6 +66,7 @@ export function useFilePreview(
         const content = await GitHub.Content.getFileContent(downloadUrl, controller.signal, {
           branch,
           path,
+          sha,
         });
         if (!controller.signal.aborted) {
           setLoaded({ key: textKey, content });
@@ -82,7 +84,7 @@ export function useFilePreview(
     })();
 
     return () => controller.abort();
-  }, [branch, downloadUrl, path, size, textKey, type]);
+  }, [branch, downloadUrl, path, sha, size, textKey, type]);
 
   if (item?.type !== "file") {
     return EMPTY_PREVIEW;

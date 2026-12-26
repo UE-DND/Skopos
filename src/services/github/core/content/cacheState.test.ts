@@ -1,74 +1,32 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const initializeMock = vi.fn();
+const { initialize } = vi.hoisted(() => ({ initialize: vi.fn() }));
 
-vi.mock("../../cache/CacheManager", () => ({
-  CacheManager: {
-    initialize: () => initializeMock(),
-  },
-}));
+vi.mock("../../cache/CacheManager", () => ({ CacheManager: { initialize } }));
 
-describe("ensureCacheInitialized", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    initializeMock.mockReset();
-  });
+beforeEach(() => {
+  vi.resetModules();
+  initialize.mockReset();
+});
 
-  const load = async (): Promise<typeof import("./cacheState")> => import("./cacheState");
+it("shares a failed startup across callers and retries on the next request", async () => {
+  const { ensureCacheInitialized, isCacheAvailable } = await import("./cacheState");
+  initialize.mockRejectedValueOnce(new Error("storage unavailable")).mockResolvedValue(undefined);
+  await Promise.all([ensureCacheInitialized(), ensureCacheInitialized()]);
+  expect(isCacheAvailable()).toBe(false);
+  await ensureCacheInitialized();
+  expect(isCacheAvailable()).toBe(true);
+});
 
-  it("shares a single initialization across concurrent callers", async () => {
-    let resolveInit: (() => void) | undefined;
-    initializeMock.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveInit = resolve;
-        }),
-    );
-
-    const mod = await load();
-    const first = mod.ensureCacheInitialized();
-    const second = mod.ensureCacheInitialized();
-
-    resolveInit?.();
-    await Promise.all([first, second]);
-
-    expect(initializeMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("retries initialization after a failure and becomes available on success", async () => {
-    initializeMock.mockRejectedValueOnce(new Error("boom"));
-    const mod = await load();
-
-    await mod.ensureCacheInitialized();
-    expect(mod.isCacheAvailable()).toBe(false);
-
-    initializeMock.mockResolvedValueOnce(undefined);
-    await mod.ensureCacheInitialized();
-    expect(mod.isCacheAvailable()).toBe(true);
-    expect(initializeMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("gives up permanently after reaching the maximum attempt count", async () => {
-    initializeMock.mockRejectedValue(new Error("boom"));
-    const mod = await load();
-
-    await mod.ensureCacheInitialized();
-    await mod.ensureCacheInitialized();
-    await mod.ensureCacheInitialized();
-    await mod.ensureCacheInitialized();
-
-    expect(initializeMock).toHaveBeenCalledTimes(3);
-    expect(mod.isCacheAvailable()).toBe(false);
-  });
-
-  it("does not initialize again once available", async () => {
-    initializeMock.mockResolvedValue(undefined);
-    const mod = await load();
-
-    await mod.ensureCacheInitialized();
-    await mod.ensureCacheInitialized();
-
-    expect(initializeMock).toHaveBeenCalledTimes(1);
-    expect(mod.isCacheAvailable()).toBe(true);
-  });
+it("retains the memory fallback after exhausting the startup retry budget", async () => {
+  const { ensureCacheInitialized, storeFileContent, getCachedFileContent } =
+    await import("./cacheState");
+  initialize.mockRejectedValue(new Error("storage unavailable"));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await ensureCacheInitialized();
+  }
+  await storeFileContent("readme", "cached");
+  initialize.mockResolvedValue(undefined);
+  await ensureCacheInitialized();
+  await expect(getCachedFileContent("readme")).resolves.toBe("cached");
 });

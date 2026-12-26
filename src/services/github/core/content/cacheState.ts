@@ -17,7 +17,36 @@ const MAX_INIT_ATTEMPTS = 3;
 let initializationPromise: Promise<void> | null = null;
 
 export const isCacheAvailable = (): boolean => cacheAvailable;
-export const clearFallbackCache = (): void => fallbackCache.clear();
+
+// A cache hit or cancelled request must not suppress an earlier refresh.
+const writers = new Map<string, { pending: number; committed: number }>();
+let sequence = 0;
+export function beginCacheWrite(key: string) {
+  const state = writers.get(key) ?? { pending: 0, committed: 0 };
+  writers.set(key, state);
+  state.pending++;
+  const id = ++sequence;
+  return {
+    claim(): boolean {
+      if (writers.get(key) !== state || id < state.committed) {
+        return false;
+      }
+      state.committed = id;
+      return true;
+    },
+    finish() {
+      state.pending--;
+      if (state.pending === 0 && writers.get(key) === state) {
+        writers.delete(key);
+      }
+    },
+  };
+}
+
+export function clearContentCacheState(): void {
+  writers.clear();
+  fallbackCache.clear();
+}
 
 export async function ensureCacheInitialized(): Promise<void> {
   if (cacheInitialized) {
@@ -54,14 +83,14 @@ async function initializeCache(): Promise<void> {
 
 export async function getCachedDirectoryContents(key: string): Promise<GitHubContent[] | null> {
   if (cacheAvailable) {
-    return ((await CacheManager.getContentCache().get(key)) as GitHubContent[] | undefined) ?? null;
+    return (await CacheManager.getContentCache().get(key)) ?? null;
   }
   return (fallbackCache.get(key) as GitHubContent[] | null) ?? null;
 }
 
 export async function getCachedFileContent(key: string): Promise<string | null> {
   if (cacheAvailable) {
-    return ((await CacheManager.getFileCache().get(key)) as string | undefined) ?? null;
+    return (await CacheManager.getFileCache().get(key)) ?? null;
   }
   return (fallbackCache.get(key) as string | null) ?? null;
 }
