@@ -15,7 +15,7 @@ export function buildRepoFileContentApiUrl(
 ): string {
   const params = new URLSearchParams({
     action: "getFileContent",
-    path: filePath.trim().replace(/^\/+/, ""),
+    path: filePath.replace(/^\/+/, ""),
   });
   const branchToUse = (branch ?? GITHUB_REPO_BRANCH).trim();
   if (branchToUse.length > 0) {

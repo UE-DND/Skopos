@@ -22,6 +22,7 @@ export async function fetchResponseWithStaticHybridFallback(
   if (isBundledStaticAssetUrl(url)) {
     const response = await fetch(url, fetchInit);
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       throw new Error(`HTTP ${response.status} ${response.statusText}`);
     }
     return response;
@@ -40,9 +41,11 @@ export async function fetchResponseWithStaticHybridFallback(
         markProxyServiceSucceeded(proxyService);
         return response;
       }
+      void response.body?.cancel().catch(() => {});
       logger.warn(`代理请求返回异常状态 (${response.status})，尝试下一个节点: ${proxiedUrl}`);
       markProxyServiceFailed(proxyService);
     } catch (error) {
+      throwIfAborted(signal);
       if (isAbortError(error)) {
         throw error;
       }
@@ -54,6 +57,7 @@ export async function fetchResponseWithStaticHybridFallback(
   throwIfAborted(signal);
   const directResponse = await fetch(url, fetchInit);
   if (!directResponse.ok) {
+    void directResponse.body?.cancel().catch(() => {});
     throw new Error(`HTTP ${directResponse.status} ${directResponse.statusText}`);
   }
   return directResponse;

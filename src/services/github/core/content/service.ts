@@ -19,8 +19,6 @@ import {
 } from "../../schemas/apiSchemas";
 import { handleApiError } from "../apiError";
 import { GITHUB_REPO_BRANCH } from "../Config";
-import { getCurrentProxyService } from "../../proxy/ProxyHealthManager";
-import { ProxyUrlTransformer } from "../../proxy/ProxyUrlTransformer";
 import {
   ensureCacheInitialized,
   getCachedDirectoryContents,
@@ -175,35 +173,24 @@ export async function getFileContent(
       return content;
     }
 
-    const fetchText = async (targetUrl: string): Promise<string> => {
-      const response = await fetch(targetUrl, signal !== undefined ? { signal } : undefined);
-      if (!response.ok) {
-        throw handleApiError(response, targetUrl);
-      }
-      return response.text();
-    };
-
-    const proxy = getCurrentProxyService().trim();
-    const directUrl = proxy === "" ? fileUrl : ProxyUrlTransformer.applyProxyToUrl(fileUrl, proxy);
-
-    let content: string;
-    try {
-      content = await fetchText(directUrl);
-    } catch (directError) {
-      if (isAbortError(directError)) {
-        throw directError;
-      }
-      const serverApiUrl =
-        target === undefined
-          ? buildServerApiUrlForGitHubResource(fileUrl, branch)
-          : buildRepoFileContentApiUrl(target.path, branch);
-      logger.warn(`直连代理获取文件失败，回退服务端API: ${directUrl}`);
-      content = await fetchText(serverApiUrl);
+    const serverApiUrl =
+      target === undefined
+        ? buildServerApiUrlForGitHubResource(fileUrl, branch)
+        : buildRepoFileContentApiUrl(target.path, branch);
+    const response = await fetch(serverApiUrl, { signal: signal ?? null });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw handleApiError(response, serverApiUrl);
     }
-
+    const content = await response.text();
     await storeFileContent(`file:${fileUrl}`, content);
     return content;
   } catch (error) {
-    rethrowContentError(error, "获取文件内容失败", "获取文件内容失败", fileUrl);
+    rethrowContentError(
+      error,
+      "获取文件内容失败",
+      "获取文件内容失败",
+      target?.path ?? fileUrl.split("?")[0] ?? "",
+    );
   }
 }
