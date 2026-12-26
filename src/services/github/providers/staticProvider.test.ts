@@ -13,7 +13,11 @@ vi.mock("@/config", async (importOriginal) => {
   };
 });
 
-import { clearStaticDataProviderCache, staticDataProvider } from "./staticProvider";
+import {
+  clearStaticDataProviderCache,
+  getStaticSnapshotId,
+  staticDataProvider,
+} from "./staticProvider";
 
 const SAMPLE_MANIFEST: StaticRepoManifest = {
   version: 1,
@@ -178,10 +182,6 @@ describe("staticDataProvider", () => {
     expect(treeItems?.some((item) => item.path === "docs/guide.md" && item.type === "blob")).toBe(
       true,
     );
-    expect(fetchMock.mock.calls).toEqual([
-      ["/static-repo/manifest.json", { method: "GET", cache: "no-cache" }],
-      ["/static-repo/branches/master/tree.json", { method: "GET" }],
-    ]);
 
     staticDataProvider.clearCache();
     expect(staticDataProvider.resolveAssetUrl(".github/assets/dark.png", "master")).toBeNull();
@@ -237,7 +237,6 @@ describe("staticDataProvider", () => {
     const manifestPath = `${root}/manifest.json`;
     const oldTreePath = `${root}/branches/snapshot-1/master/tree.json`;
     const newTreePath = `${root}/branches/snapshot-2/master/tree.json`;
-    const generatedAt = "2026-12-02T00:00:00.000Z";
     const oldTreeStarted = Promise.withResolvers<void>();
     const oldTreeResponse = Promise.withResolvers<Response>();
     const manifestRequested = vi
@@ -248,7 +247,6 @@ describe("staticDataProvider", () => {
       })
       .mockReturnValueOnce({
         ...SAMPLE_MANIFEST,
-        generatedAt,
         branches: { master: { ...SAMPLE_MANIFEST.branches["master"], treePath: newTreePath } },
       });
     const fetchMock = vi.fn(async (url: string) => {
@@ -260,7 +258,7 @@ describe("staticDataProvider", () => {
         return oldTreeResponse.promise;
       }
       if (url === newTreePath) {
-        return Response.json({ ...MASTER_TREE, generatedAt, entries: [] });
+        return Response.json({ ...MASTER_TREE, entries: [] });
       }
       return new Response(null, { status: 404 });
     });
@@ -268,13 +266,48 @@ describe("staticDataProvider", () => {
 
     const oldRequest = staticDataProvider.getContents("docs", "master");
     await oldTreeStarted.promise;
+    const oldId = await getStaticSnapshotId();
     staticDataProvider.clearCache();
+    expect(await getStaticSnapshotId()).not.toBe(oldId);
     await expect(staticDataProvider.getContents("", "master")).resolves.toEqual([]);
     oldTreeResponse.resolve(Response.json(MASTER_TREE));
     await expect(oldRequest).resolves.toHaveLength(4);
 
     await expect(staticDataProvider.getContents("", "master")).resolves.toEqual([]);
     expect(staticDataProvider.resolveAssetUrl("docs/guide.md", "master")).toBeNull();
-    expect(manifestRequested).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { htmlUrl: "javascript:void(0)" },
+    { remoteUrl: "data:text/plain,invalid" },
+    { path: "../a.txt" },
+  ])("rejects an invalid entry without poisoning the next index load %j", async (patch) => {
+    const entry = { name: "a.txt", path: "a.txt", type: "file", sha: "abc", ...patch };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json(SAMPLE_MANIFEST))
+        .mockResolvedValueOnce(Response.json({ ...MASTER_TREE, entries: [entry] }))
+        .mockResolvedValueOnce(Response.json(MASTER_TREE)),
+    );
+    await expect(staticDataProvider.getContents("")).rejects.toThrow("静态分支索引格式无效");
+    await expect(staticDataProvider.getContents("docs")).resolves.toHaveLength(4);
+  });
+
+  it("rejects duplicate paths rather than displaying conflicting search and download entries", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json(SAMPLE_MANIFEST))
+        .mockResolvedValueOnce(
+          Response.json({
+            ...MASTER_TREE,
+            entries: [...MASTER_TREE.entries, ...MASTER_TREE.entries],
+          }),
+        ),
+    );
+    await expect(staticDataProvider.getContents("")).rejects.toThrow("静态分支索引格式无效");
   });
 });

@@ -39,7 +39,7 @@ const isStorage = (v: unknown): v is StaticFileStorage =>
 
 const isStaticRepoManifest = (v: unknown): v is StaticRepoManifest =>
   isRecord(v) &&
-  typeof v["version"] === "number" &&
+  v["version"] === 1 &&
   typeof v["generatedAt"] === "string" &&
   typeof v["maxFileSize"] === "number" &&
   isRecord(v["repo"]) &&
@@ -57,6 +57,9 @@ const isStaticRepoManifest = (v: unknown): v is StaticRepoManifest =>
       (e["commitSha"] === undefined || typeof e["commitSha"] === "string"),
   );
 
+const isHttpsUrl = (value: unknown): boolean =>
+  typeof value === "string" && URL.parse(value)?.protocol === "https:";
+
 const isStaticTreeEntry = (v: unknown): v is StaticTreeEntry =>
   isRecord(v) &&
   typeof v["name"] === "string" &&
@@ -65,11 +68,14 @@ const isStaticTreeEntry = (v: unknown): v is StaticTreeEntry =>
   typeof v["sha"] === "string" &&
   (v["storage"] === undefined || isStorage(v["storage"])) &&
   (v["downloadPath"] === undefined || typeof v["downloadPath"] === "string") &&
-  (v["remoteUrl"] === undefined || typeof v["remoteUrl"] === "string");
+  (v["size"] === undefined ||
+    (typeof v["size"] === "number" && Number.isSafeInteger(v["size"]) && v["size"] >= 0)) &&
+  (v["htmlUrl"] === undefined || isHttpsUrl(v["htmlUrl"])) &&
+  (v["remoteUrl"] === undefined || isHttpsUrl(v["remoteUrl"]));
 
 const isStaticBranchTreePayload = (v: unknown): v is StaticBranchTreePayload =>
   isRecord(v) &&
-  typeof v["version"] === "number" &&
+  v["version"] === 1 &&
   typeof v["generatedAt"] === "string" &&
   typeof v["branch"] === "string" &&
   typeof v["branchKey"] === "string" &&
@@ -122,12 +128,19 @@ function buildBranchIndex(
     return bucket;
   };
 
+  const paths = new Set<string>();
   for (const entry of payload.entries) {
     const cleanPath = normalizeFilePath(entry.path).replace(/\/+$/u, "");
-    if (cleanPath === "") {
-      continue;
-    }
     const slash = cleanPath.lastIndexOf("/");
+    if (
+      cleanPath === "" ||
+      cleanPath.slice(slash + 1) !== entry.name ||
+      cleanPath.split("/").some((part) => part === "." || part === ".." || part === "") ||
+      paths.has(cleanPath)
+    ) {
+      throw new Error(`静态分支索引格式无效: ${payload.branch}`);
+    }
+    paths.add(cleanPath);
     const parentDir = slash === -1 ? "" : cleanPath.slice(0, slash);
     const htmlUrl =
       entry.htmlUrl ??
@@ -232,6 +245,7 @@ function loadCachedOnce<T>(
     return slot.inFlight;
   }
   const task = loader().then((result) => {
+    throwIfAborted(signal);
     slot.value ??= result;
     return slot.value;
   });
@@ -301,7 +315,16 @@ function loadBranchIndex(
 
 export async function getStaticSnapshotId(signal?: AbortSignal): Promise<string> {
   const m = await getManifest(snapshotCache, signal);
-  return JSON.stringify([m.version, m.generatedAt, m.repo.owner, m.repo.name]);
+  const branch = m.branches[m.repo.defaultBranch];
+  return JSON.stringify([
+    m.version,
+    m.generatedAt,
+    m.repo.owner,
+    m.repo.name,
+    m.repo.defaultBranch,
+    branch?.treePath,
+    branch?.commitSha,
+  ]);
 }
 
 export function clearStaticDataProviderCache(): void {
