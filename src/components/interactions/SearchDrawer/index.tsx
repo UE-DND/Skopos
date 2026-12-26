@@ -37,14 +37,23 @@ export default function SearchDrawer({ open, onClose }: { open: boolean; onClose
       onClose={onClose}
       fullWidth
       maxWidth="sm"
+      slotProps={{
+        paper: {
+          sx: { mx: { xs: 2, sm: 4 }, width: { xs: "calc(100% - 32px)", sm: "calc(100% - 64px)" } },
+        },
+      }}
       aria-labelledby="repo-search-title"
     >
       <DialogTitle
-        id="repo-search-title"
+        id="repo-search-header"
         sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}
       >
-        {t("search.title")}
-        <IconButton onClick={onClose} aria-label={t("search.actions.close")} size="small">
+        <span id="repo-search-title">{t("search.title")}</span>
+        <IconButton
+          onClick={onClose}
+          aria-label={t("search.actions.close")}
+          sx={{ minWidth: 44, minHeight: 44 }}
+        >
           <CloseIcon />
         </IconButton>
       </DialogTitle>
@@ -53,21 +62,39 @@ export default function SearchDrawer({ open, onClose }: { open: boolean; onClose
           <Stack
             component="form"
             spacing={1.5}
+            sx={{ containerType: "inline-size" }}
             onSubmit={(event) => {
               event.preventDefault();
-              void search(keyword, onlyHere ? currentPath : "", extensionInput);
+              if (!loading) {
+                void search(keyword, onlyHere ? currentPath : "", extensionInput);
+              }
             }}
           >
-            <Stack direction="row" spacing={1} alignItems="stretch">
+            <Stack
+              useFlexGap
+              spacing={1.5}
+              sx={{ "@container (min-width: 19rem)": { flexDirection: "row" } }}
+            >
               <TextField
                 autoFocus
+                type="search"
                 size="small"
-                fullWidth
+                sx={{ flex: "1 1 auto", minWidth: 0 }}
+                slotProps={{
+                  input: { sx: { minHeight: 44, flexGrow: 1 } },
+                  htmlInput: { enterKeyHint: "search" },
+                }}
                 label={t(searchesContent ? "search.input.contentAndPath" : "search.input.path")}
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
-              <Button type="submit" disabled={keyword.trim() === "" || loading} variant="contained">
+              <Button
+                type="submit"
+                disabled={keyword.trim() === ""}
+                loading={loading}
+                variant="contained"
+                sx={{ flexShrink: 0, whiteSpace: "nowrap", minHeight: 44, py: 0.5 }}
+              >
                 {t("search.actions.search")}
               </Button>
             </Stack>
@@ -86,6 +113,10 @@ export default function SearchDrawer({ open, onClose }: { open: boolean; onClose
             )}
             <TextField
               size="small"
+              slotProps={{
+                input: { sx: { minHeight: 44 } },
+                htmlInput: { enterKeyHint: "search" },
+              }}
               label={t("search.filter.extensionLabel")}
               placeholder={t("search.filter.extensionPlaceholder")}
               value={extensionInput}
