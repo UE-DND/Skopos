@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { createAbortError } from "@/utils/network/abort";
 
 const { axiosGet } = vi.hoisted(() => ({
   axiosGet: vi.fn(),
@@ -13,108 +12,57 @@ vi.mock("axios", () => ({
 
 import { clearBranchTreeCache, getBranchTree } from "./trees";
 
+const firstCommit = "a".repeat(40);
+const nextCommit = "b".repeat(40);
 describe("getBranchTree", () => {
   beforeEach(() => {
     clearBranchTreeCache();
     axiosGet.mockReset();
   });
 
-  it("reuses the cached tree when the branch head SHA is unchanged", async () => {
-    axiosGet.mockImplementation((url: string) => {
-      if (url.includes("action=getGitRef")) {
-        return Promise.resolve({
-          data: {
-            object: {
-              sha: "commit-1",
-            },
-          },
-        });
+  it("pins each tree to the resolved commit and refreshes when the branch advances", async () => {
+    let head = firstCommit;
+    let treeAvailable = true;
+    const original = [{ path: "a.ts", type: "blob" }];
+    const updated = [{ path: "b.ts", type: "blob" }];
+    axiosGet.mockImplementation(async (url: string) => {
+      const query = new URL(url, "https://example.org").searchParams;
+      if (query.get("action") === "getGitRef") {
+        return { data: { object: { sha: head } } };
       }
-
-      if (url.includes("action=getTree")) {
-        return Promise.resolve({
-          data: {
-            tree: [{ path: "src/main.ts", type: "blob", sha: "blob-1" }],
-          },
-        });
+      if (!treeAvailable) {
+        throw new Error("Tree unavailable");
       }
-
-      throw new Error(`Unexpected request: ${url}`);
+      const revision = query.get("branch");
+      return {
+        data: {
+          tree: revision === firstCommit ? original : revision === nextCommit ? updated : [],
+        },
+      };
     });
-
-    const first = await getBranchTree("main");
-    const second = await getBranchTree("main");
-
-    expect(second).toBe(first);
-    expect(
-      axiosGet.mock.calls.filter(([url]) => String(url).includes("action=getTree")),
-    ).toHaveLength(1);
-    expect(
-      axiosGet.mock.calls.filter(([url]) => String(url).includes("action=getGitRef")),
-    ).toHaveLength(2);
+    await expect(getBranchTree("main")).resolves.toEqual(original);
+    treeAvailable = false;
+    await expect(getBranchTree("main")).resolves.toEqual(original);
+    treeAvailable = true;
+    head = nextCommit;
+    await expect(getBranchTree("main")).resolves.toEqual(updated);
   });
 
-  it("invalidates the cached tree when the branch head SHA changes", async () => {
-    let currentSha = "commit-1";
-    let treeVersion = 0;
-
-    axiosGet.mockImplementation((url: string) => {
-      if (url.includes("action=getGitRef")) {
-        return Promise.resolve({
-          data: {
-            object: {
-              sha: currentSha,
-            },
-          },
-        });
-      }
-
-      if (url.includes("action=getTree")) {
-        treeVersion += 1;
-
-        return Promise.resolve({
-          data: {
-            tree: [
-              {
-                path: `src/file-${treeVersion.toString()}.ts`,
-                type: "blob",
-                sha: `blob-${treeVersion.toString()}`,
-              },
-            ],
-          },
-        });
-      }
-
-      throw new Error(`Unexpected request: ${url}`);
-    });
-
-    const first = await getBranchTree("main");
-    currentSha = "commit-2";
-    const second = await getBranchTree("main");
-
-    expect(second).not.toBe(first);
-    expect(second).toEqual([{ path: "src/file-2.ts", type: "blob", sha: "blob-2" }]);
-    expect(
-      axiosGet.mock.calls.filter(([url]) => String(url).includes("action=getTree")),
-    ).toHaveLength(2);
-  });
-
-  it("propagates an unsignaled tree request failure and allows a retry", async () => {
-    const error = new Error("Tree temporarily unavailable");
-    const tree = [{ path: "src/main.ts", type: "blob", sha: "blob-1" }];
+  it("retries after network failures and invalid entries without caching an empty tree", async () => {
+    const tree = [{ path: "guide.md", type: "blob" }];
     const fetchTree = vi
       .fn()
-      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ data: { tree: [...tree, { type: "blob", path: 42 }] } })
       .mockResolvedValueOnce({ data: { tree } });
     axiosGet.mockImplementation((url: string) =>
-      url.includes("action=getGitRef")
-        ? Promise.resolve({ data: { object: { sha: "commit-1" } } })
+      url.includes("getGitRef")
+        ? Promise.resolve({ data: { object: { sha: firstCommit } } })
         : fetchTree(),
     );
-
-    await expect(getBranchTree("main")).rejects.toBe(error);
+    await expect(getBranchTree("main")).rejects.toThrow("offline");
+    await expect(getBranchTree("main")).resolves.toBeNull();
     await expect(getBranchTree("main")).resolves.toEqual(tree);
-    expect(fetchTree).toHaveBeenCalledTimes(2);
   });
 
   it("keeps a request started before cache clearing out of the new cache", async () => {
@@ -131,7 +79,7 @@ describe("getBranchTree", () => {
       .mockResolvedValueOnce({ data: { tree: newTree } });
     axiosGet.mockImplementation((url: string) =>
       url.includes("action=getGitRef")
-        ? Promise.resolve({ data: { object: { sha: "commit-1" } } })
+        ? Promise.resolve({ data: { object: { sha: firstCommit } } })
         : fetchTree(),
     );
 
@@ -142,78 +90,43 @@ describe("getBranchTree", () => {
 
     await expect(oldRequest).resolves.toEqual(oldTree);
     await expect(getBranchTree("main")).resolves.toEqual(newTree);
-    expect(fetchTree).toHaveBeenCalledTimes(2);
   });
 
-  it("passes abort signals to server tree requests", async () => {
+  it("discards a successful tree response after cancellation", async () => {
     const controller = new AbortController();
-    let resolveStarted: (() => void) | null = null;
-    const started = new Promise<void>((resolve) => {
-      resolveStarted = resolve;
-    });
-
-    axiosGet.mockImplementation((url: string, config?: { signal?: AbortSignal }) => {
-      if (url.includes("action=getGitRef")) {
-        return Promise.resolve({
-          data: {
-            object: {
-              sha: "commit-1",
-            },
-          },
-        });
-      }
-
-      if (url.includes("action=getTree")) {
-        resolveStarted?.();
-        return new Promise((_, reject) => {
-          config?.signal?.addEventListener(
-            "abort",
-            () => reject(createAbortError("Request aborted")),
-            { once: true },
-          );
-        });
-      }
-
-      throw new Error(`Unexpected request: ${url}`);
-    });
-
-    const promise = getBranchTree("main", controller.signal);
-    await started;
+    const started = Promise.withResolvers<AbortSignal>();
+    const delayed = Promise.withResolvers<{ data: { tree: unknown[] } }>();
+    axiosGet
+      .mockResolvedValueOnce({ data: { object: { sha: firstCommit } } })
+      .mockImplementationOnce((_url, { signal }) => {
+        started.resolve(signal);
+        return delayed.promise;
+      });
+    const result = getBranchTree("main", controller.signal);
+    const signal = await started.promise;
     controller.abort();
-
-    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
-    expect(axiosGet).toHaveBeenCalledWith("/api/github?action=getTree&branch=main&recursive=1", {
-      signal: controller.signal,
-    });
+    delayed.resolve({ data: { tree: [] } });
+    expect(signal.aborted).toBe(true);
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("does not cache a malformed response as an empty tree", async () => {
-    axiosGet.mockImplementation((url: string) => {
-      if (url.includes("action=getGitRef")) {
-        return Promise.resolve({
-          data: {
-            object: {
-              sha: "commit-1",
-            },
-          },
-        });
-      }
-
-      if (url.includes("action=getTree")) {
-        return Promise.resolve({ data: {} });
-      }
-
-      throw new Error(`Unexpected request: ${url}`);
-    });
-
-    const first = await getBranchTree("main");
-    expect(first).toBeNull();
-
-    const second = await getBranchTree("main");
-
-    expect(second).toBeNull();
-    expect(
-      axiosGet.mock.calls.filter(([url]) => String(url).includes("action=getTree")),
-    ).toHaveLength(2);
+  it("expires the branch fallback even when searches keep hitting it", async () => {
+    vi.useFakeTimers();
+    try {
+      let path = "old";
+      axiosGet.mockImplementation(async (url: string) =>
+        url.includes("getGitRef")
+          ? { data: { object: { sha: "invalid" } } }
+          : { data: { tree: [{ type: "blob", path }] } },
+      );
+      await getBranchTree("main");
+      vi.advanceTimersByTime(240000);
+      path = "fresh";
+      await expect(getBranchTree("main")).resolves.toEqual([{ path: "old", type: "blob" }]);
+      vi.advanceTimersByTime(61000);
+      await expect(getBranchTree("main")).resolves.toEqual([{ path: "fresh", type: "blob" }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

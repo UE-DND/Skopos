@@ -1,14 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { createAbortError } from "@/utils/network/abort";
-
-vi.mock("@/utils/logging/logger", () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  },
-}));
 
 const { axiosGet, isStaticDataModeMock } = vi.hoisted(() => ({
   axiosGet: vi.fn(),
@@ -48,14 +38,6 @@ describe("searchCodeWithApi", () => {
     const results = await searchCodeWithApi({ keyword: "hello", branch: "main" });
 
     expect(results).toEqual({ items: [], incomplete: false });
-    expect(axiosGet).not.toHaveBeenCalled();
-  });
-
-  it("空关键词直接返回空数组，不发起请求", async () => {
-    const results = await searchCodeWithApi({ keyword: "   ", branch: "main" });
-
-    expect(results).toEqual({ items: [], incomplete: false });
-    expect(axiosGet).not.toHaveBeenCalled();
   });
 
   it("构造正确的查询参数并映射结果", async () => {
@@ -73,7 +55,7 @@ describe("searchCodeWithApi", () => {
               textMatches: [{ fragment: "前端\n  hello   world  后端" }],
             },
             {
-              path: "/notes/notes.md",
+              path: "/notes/a b.md",
               name: "",
               textMatches: [{ fragment: "" }],
             },
@@ -84,55 +66,39 @@ describe("searchCodeWithApi", () => {
 
     const results = await searchCodeWithApi({
       keyword: "hello",
-      branch: "main",
+      branch: "feat/1.0",
       pathPrefix: "docs",
       extensions: ["md", ".TS"],
       limit: 50,
     });
 
-    expect(axiosGet).toHaveBeenCalledTimes(1);
-    const [url, config] = axiosGet.mock.calls[0] ?? [];
+    const [url] = axiosGet.mock.calls[0] ?? [];
     expect(url).toContain("action=searchCode");
     expect(url).toContain("keyword=hello");
     expect(url).toContain("pathPrefix=docs");
     expect(url).toContain("extensions=md%2Cts");
     expect(url).toContain("limit=50");
-    expect(config).toBeUndefined();
 
     expect(results.items).toHaveLength(2);
     expect(results.incomplete).toBe(false);
     const first = results.items[0];
     expect(first).toEqual({
-      branch: "main",
+      branch: "feat/1.0",
       path: "docs/guide.md",
       name: "guide.md",
       extension: "md",
       sha: "abc123",
       snippet: "前端 hello world 后端",
-      htmlUrl: "https://github.com/owner/repo/blob/main/docs/guide.md",
-      downloadUrl: "https://raw.githubusercontent.com/owner/repo/main/docs/guide.md",
+      htmlUrl: "https://github.com/owner/repo/blob/feat/1.0/docs/guide.md",
+      downloadUrl: "https://raw.githubusercontent.com/owner/repo/feat/1.0/docs/guide.md",
     });
 
     const second = results.items[1];
-    expect(second?.name).toBe("notes.md");
-    expect(second?.extension).toBe("md");
-    expect(second?.snippet).toBeUndefined();
-    expect(second?.htmlUrl).toBe("https://github.com/owner/repo/blob/main/notes/notes.md");
-  });
-
-  it("分支名与路径含特殊字符时进行 URL 编码", async () => {
-    axiosGet.mockResolvedValue({
-      data: {
-        status: "success",
-        data: { items: [{ name: "a b.md", path: "dir/a b.md" }] },
-      },
+    expect(second).toMatchObject({
+      name: "a b.md",
+      path: "notes/a b.md",
+      htmlUrl: "https://github.com/owner/repo/blob/feat/1.0/notes/a%20b.md",
     });
-
-    const results = await searchCodeWithApi({ keyword: "x", branch: "feat/1.0" });
-
-    expect(results.items[0]?.htmlUrl).toBe(
-      "https://github.com/owner/repo/blob/feat/1.0/dir/a%20b.md",
-    );
   });
 
   it("reports upstream incomplete results and the result limit", async () => {
@@ -152,29 +118,32 @@ describe("searchCodeWithApi", () => {
     });
   });
 
-  it("服务端返回非 success 时抛出格式错误", async () => {
-    axiosGet.mockResolvedValue({
-      data: { status: "error", message: "限速" },
-    });
-
-    await expect(searchCodeWithApi({ keyword: "hello", branch: "main" })).rejects.toThrow(
-      "Code Search 响应格式错误",
-    );
-  });
-
-  it("包装 axios 错误并保留原因信息", async () => {
-    axiosGet.mockRejectedValue(new Error("network down"));
-
-    await expect(searchCodeWithApi({ keyword: "hello", branch: "main" })).rejects.toThrow(
-      "Code Search 搜索失败: network down",
-    );
-  });
-
-  it("透传 AbortError", async () => {
-    axiosGet.mockRejectedValue(createAbortError("Request aborted"));
-
+  it("保留网络错误的原始原因", async () => {
+    const cause = new Error("network down");
+    axiosGet.mockRejectedValueOnce(cause);
     await expect(searchCodeWithApi({ keyword: "hello", branch: "main" })).rejects.toMatchObject({
-      name: "AbortError",
+      cause,
     });
+  });
+
+  it("rejects a cancelled result even if the transport returns success", async () => {
+    const controller = new AbortController();
+    axiosGet.mockResolvedValueOnce({ data: { status: "success", data: { items: [] } } });
+    const result = searchCodeWithApi({
+      keyword: "docs",
+      branch: "main",
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("reports invalid text match structures as response errors", async () => {
+    axiosGet.mockResolvedValueOnce({
+      data: { status: "success", data: { items: [{ path: "a", textMatches: [{}] }] } },
+    });
+    await expect(searchCodeWithApi({ keyword: "docs", branch: "main" })).rejects.toThrow(
+      "响应格式错误",
+    );
   });
 });

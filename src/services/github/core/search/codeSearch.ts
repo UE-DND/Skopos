@@ -1,7 +1,8 @@
 import axios from "axios";
+import { z } from "zod";
 import { getGithubConfig, isStaticDataMode } from "@/config";
 import { logger } from "@/utils/logging/logger";
-import { createAbortError, isAbortError } from "@/utils/network/abort";
+import { createAbortError, isAbortError, throwIfAborted } from "@/utils/network/abort";
 import { buildGitHubRawUrl, buildGitHubWebUrl } from "../../providers";
 
 export interface CodeSearchOptions {
@@ -24,24 +25,26 @@ export interface CodeSearchResultItem {
   sha?: string;
 }
 
-interface ServerCodeSearchResponse {
-  status: string;
-  data?: {
-    totalCount?: number;
-    incompleteResults?: boolean;
-    items?: Array<{
-      name?: string;
-      path?: string;
-      sha?: string;
-      htmlUrl?: string;
-      textMatches?: { fragment: string }[];
-    }>;
-  };
-}
+const codeSearchSchema = z.object({
+  status: z.literal("success"),
+  data: z.object({
+    totalCount: z.int().nonnegative().optional(),
+    incompleteResults: z.boolean().optional(),
+    items: z.array(
+      z.object({
+        name: z.string().optional(),
+        path: z.string(),
+        sha: z.string().optional(),
+        textMatches: z.array(z.object({ fragment: z.string() })).optional(),
+      }),
+    ),
+  }),
+});
 
 export async function searchCodeWithApi(
   options: CodeSearchOptions,
 ): Promise<{ items: CodeSearchResultItem[]; incomplete: boolean }> {
+  throwIfAborted(options.signal);
   const keyword = options.keyword.trim();
   if (isStaticDataMode() || keyword.length === 0) {
     return { items: [], incomplete: false };
@@ -65,18 +68,19 @@ export async function searchCodeWithApi(
   }
 
   try {
-    const { data: payload } = await axios.get<ServerCodeSearchResponse>(
+    const { data: payload } = await axios.get<unknown>(
       `/api/github?${params.toString()}`,
       options.signal !== undefined ? { signal: options.signal } : undefined,
     );
-    if (payload.status !== "success" || !Array.isArray(payload.data?.items)) {
+    throwIfAborted(options.signal);
+    if (!codeSearchSchema.validate(payload)) {
       throw new Error("Code Search 响应格式错误");
     }
 
     const safeBranch = options.branch.trim();
     const items: CodeSearchResultItem[] = [];
     for (const item of payload.data.items) {
-      const path = item.path ?? "";
+      const path = item.path.replace(/^\/+/u, "");
       if (path.length === 0) {
         continue;
       }
@@ -111,6 +115,6 @@ export async function searchCodeWithApi(
       throw createAbortError("Request aborted");
     }
     logger.error("Code Search 搜索失败:", cause);
-    throw new Error(`Code Search 搜索失败: ${cause.message}`);
+    throw new Error(`Code Search 搜索失败: ${cause.message}`, { cause });
   }
 }

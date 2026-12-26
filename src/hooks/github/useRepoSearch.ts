@@ -27,8 +27,16 @@ export function mergeSearchResults(
   codeItems: RepoSearchCodeItem[],
   treesItems: RepoSearchApiItem[],
 ): RepoSearchItem[] {
-  const seen = new Set(codeItems.map((i) => JSON.stringify([i.branch, i.path])));
-  return [...codeItems, ...treesItems.filter((i) => !seen.has(JSON.stringify([i.branch, i.path])))];
+  const seen = new Set<string>();
+  const unique = (item: RepoSearchItem): boolean => {
+    const key = JSON.stringify([item.branch, item.path]);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  };
+  return [...codeItems.filter(unique), ...treesItems.filter(unique)];
 }
 
 export function useRepoSearch(branch: string) {
