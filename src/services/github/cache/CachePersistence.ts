@@ -12,6 +12,7 @@ export interface CacheConfig {
   enablePersistence: boolean;
   useIndexedDB: boolean;
   storageKey: string;
+  validateValue?: (value: unknown) => boolean;
 }
 
 export interface CacheItemMeta {
@@ -27,31 +28,38 @@ export interface IndexedDBCacheRecord {
   timestamp: number;
 }
 
-export function isValidCacheItemMeta(value: unknown): value is CacheItemMeta {
+function isValidCacheItemMeta(value: unknown, config: CacheConfig): value is CacheItemMeta {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   const r = value as Record<string, unknown>;
   return (
+    Object.hasOwn(r, "value") &&
     typeof r["timestamp"] === "number" &&
-    Number.isFinite(r["timestamp"]) &&
+    Number.isSafeInteger(r["timestamp"]) &&
+    r["timestamp"] >= 0 &&
     typeof r["accessCount"] === "number" &&
-    Number.isFinite(r["accessCount"]) &&
+    Number.isSafeInteger(r["accessCount"]) &&
+    r["accessCount"] >= 0 &&
     typeof r["lastAccess"] === "number" &&
-    Number.isFinite(r["lastAccess"])
+    Number.isSafeInteger(r["lastAccess"]) &&
+    r["lastAccess"] >= 0 &&
+    config.validateValue?.(r["value"]) !== false
   );
 }
 
-export function isValidIndexedDBRecord(value: unknown): value is IndexedDBCacheRecord {
+export function isValidIndexedDBRecord(
+  value: unknown,
+  config: CacheConfig,
+): value is IndexedDBCacheRecord {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   const r = value as Record<string, unknown>;
   return (
     typeof r["key"] === "string" &&
-    typeof r["timestamp"] === "number" &&
-    Number.isFinite(r["timestamp"]) &&
-    isValidCacheItemMeta(r["data"])
+    isValidCacheItemMeta(r["data"], config) &&
+    r["timestamp"] === r["data"].timestamp
   );
 }
 
@@ -82,7 +90,8 @@ function runStoreRequest<T, R = unknown>(
       tx.onerror = onFail;
       tx.onabort = onFail;
       const req = makeRequest(tx.objectStore(config.storageKey));
-      req.onsuccess = () => resolve(mapResult(req.result));
+      // A successful request can still belong to a transaction that rolls back.
+      tx.oncomplete = () => resolve(mapResult(req.result));
       req.onerror = () => {
         logger.warn(errorLabel, req.error);
         resolve(fallback);
@@ -97,69 +106,61 @@ function runStoreRequest<T, R = unknown>(
 export function initIndexedDB(
   dbName: string,
   config: CacheConfig,
-  onVersionChange?: () => void,
+  onDisconnect: () => void,
 ): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const open = (version: number): void => {
-      const req = indexedDB.open(dbName, version);
-      req.onerror = () => {
-        logger.warn("IndexedDB打开失败", req.error);
-        reject(new Error(`IndexedDB打开失败: ${req.error?.message ?? "Unknown error"}`));
+    let expired = false;
+    // An open queued behind another tab's upgrade may never receive a blocked event.
+    const timeout = setTimeout(() => {
+      expired = true;
+      reject(new Error("IndexedDB打开超时"));
+    }, 5000);
+    function fail(cause: unknown): void {
+      clearTimeout(timeout);
+      reject(new Error("IndexedDB打开失败", { cause }));
+    }
+    function open(version?: number): void {
+      let req: IDBOpenDBRequest;
+      try {
+        req = indexedDB.open(dbName, version);
+      } catch (error) {
+        fail(error);
+        return;
+      }
+      req.onerror = () => fail(req.error);
+      req.onupgradeneeded = () => {
+        if (expired) {
+          req.transaction?.abort();
+          return;
+        }
+        const db = req.result;
+        if (!db.objectStoreNames.contains(config.storageKey)) {
+          const store = db.createObjectStore(config.storageKey, { keyPath: "key" });
+          store.createIndex("timestamp", "timestamp");
+          store.createIndex("lastAccess", "lastAccess");
+        }
       };
       req.onsuccess = () => {
         const db = req.result;
-        db.onerror = (e) => logger.warn("IndexedDB运行时错误", e);
-        db.onversionchange = () => {
-          logger.info("IndexedDB版本变更，关闭连接");
+        if (expired) {
           db.close();
-          onVersionChange?.();
+          return;
+        }
+        if (!db.objectStoreNames.contains(config.storageKey)) {
+          db.close();
+          open(db.version + 1);
+          return;
+        }
+        clearTimeout(timeout);
+        db.onclose = onDisconnect;
+        db.onversionchange = () => {
+          db.close();
+          onDisconnect();
         };
         resolve(db);
       };
-      req.onupgradeneeded = (e) => {
-        const db = (e.target as IDBOpenDBRequest).result;
-        if (!db.objectStoreNames.contains(config.storageKey)) {
-          const store = db.createObjectStore(config.storageKey, { keyPath: "key" });
-          store.createIndex("timestamp", "timestamp", { unique: false });
-          store.createIndex("lastAccess", "lastAccess", { unique: false });
-        }
-      };
-      req.onblocked = () => {
-        logger.warn("IndexedDB升级被阻塞，可能有其他标签页正在使用数据库");
-        setTimeout(() => reject(new Error("IndexedDB升级被阻塞")), 5000);
-      };
-    };
-
-    const probe = indexedDB.open(dbName);
-    probe.onsuccess = () => {
-      const db = probe.result;
-      const nextVersion = db.objectStoreNames.contains(config.storageKey)
-        ? db.version
-        : db.version + 1;
-      db.close();
-      open(nextVersion);
-    };
-    probe.onerror = () => open(1);
-  });
-}
-
-export function deleteDatabase(dbName: string): Promise<void> {
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.deleteDatabase(dbName);
-      req.onsuccess = () => resolve();
-      req.onerror = () => {
-        logger.warn(`删除IndexedDB数据库失败: ${dbName}`, req.error);
-        resolve();
-      };
-      req.onblocked = () => {
-        logger.warn(`删除IndexedDB数据库被阻塞: ${dbName}`);
-        setTimeout(resolve, 1000);
-      };
-    } catch (error) {
-      logger.warn(`删除IndexedDB数据库异常: ${dbName}`, error);
-      resolve();
     }
+    open();
   });
 }
 
@@ -175,11 +176,11 @@ export const loadItemFromIndexedDB = (
     undefined,
     `从IndexedDB读取缓存项失败: ${key}`,
     (store) => store.get(key),
-    (result: { data?: unknown } | undefined) => {
+    (result: unknown) => {
       if (result === undefined) {
         return undefined;
       }
-      if (!isValidCacheItemMeta(result.data)) {
+      if (!isValidIndexedDBRecord(result, config) || result.key !== key) {
         logger.warn(`跳过损坏的IndexedDB缓存项: ${key}`);
         return undefined;
       }
@@ -230,18 +231,15 @@ export const clearIndexedDB = (db: IDBDatabase, config: CacheConfig): Promise<vo
     () => undefined,
   );
 
-export const loadAllFromIndexedDB = (
-  db: IDBDatabase,
-  config: CacheConfig,
-): Promise<IndexedDBCacheRecord[]> =>
+export const loadAllFromIndexedDB = (db: IDBDatabase, config: CacheConfig): Promise<unknown[]> =>
   runStoreRequest(
     db,
     config,
     "readonly",
-    [] as IndexedDBCacheRecord[],
+    [] as unknown[],
     `读取IndexedDB全部缓存项失败: ${config.storageKey}`,
     (store) => store.getAll(),
-    (result) => result as IndexedDBCacheRecord[],
+    (result) => result as unknown[],
   );
 
 export function getLocalStorageKeys(storageKey: string): string[] {
@@ -275,7 +273,7 @@ export const loadItemFromLocalStorage = (
       return undefined;
     }
     const parsed: unknown = JSON.parse(raw);
-    if (!isValidCacheItemMeta(parsed)) {
+    if (!isValidCacheItemMeta(parsed, config)) {
       logger.warn(`跳过损坏的localStorage缓存项: ${key}`);
       return undefined;
     }
@@ -302,3 +300,32 @@ export const clearLocalStorage = (config: CacheConfig): void =>
       localStorage.removeItem(`${config.storageKey}_${key}`);
     }
   });
+
+// Inspect and remove in the same transaction so a concurrent refresh cannot be deleted.
+export const pruneIndexedDB = (
+  db: IDBDatabase,
+  config: CacheConfig,
+  expired: (item: CacheItemMeta) => boolean,
+): Promise<void> =>
+  runStoreRequest(
+    db,
+    config,
+    "readwrite",
+    undefined,
+    `清理IndexedDB失败: ${config.storageKey}`,
+    (store) => {
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor !== null) {
+          const record: unknown = cursor.value;
+          if (!isValidIndexedDBRecord(record, config) || expired(record.data)) {
+            cursor.delete();
+          }
+          cursor.continue();
+        }
+      };
+      return request;
+    },
+    () => undefined,
+  );

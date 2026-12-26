@@ -1,40 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { CacheConfig, CacheItemMeta } from "./CachePersistence";
 
-const {
-  initIndexedDBMock,
-  loadAllFromIndexedDBMock,
-  loadItemFromIndexedDBMock,
-  deleteItemFromIndexedDBMock,
-  deleteDatabaseMock,
-} = vi.hoisted(() => ({
-  initIndexedDBMock: vi.fn(),
-  loadAllFromIndexedDBMock: vi.fn(),
-  loadItemFromIndexedDBMock: vi.fn(),
-  deleteItemFromIndexedDBMock: vi.fn(async () => {}),
-  deleteDatabaseMock: vi.fn(async () => {}),
+const { loadAllFromIndexedDBMock, loadItemFromIndexedDBMock } = vi.hoisted(() => ({
+  loadAllFromIndexedDBMock: vi.fn(async (): Promise<unknown[]> => []),
+  loadItemFromIndexedDBMock: vi.fn<() => Promise<CacheItemMeta | undefined>>(),
 }));
 
-vi.mock("@/utils/logging/logger", () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  },
+vi.mock("./CachePersistence", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./CachePersistence")>()),
+  initIndexedDB: async () => ({}),
+  loadAllFromIndexedDB: loadAllFromIndexedDBMock,
+  loadItemFromIndexedDB: loadItemFromIndexedDBMock,
+  saveItemToIndexedDB: async () => {},
+  deleteItemFromIndexedDB: async () => {},
+  clearIndexedDB: async () => {},
+  clearLocalStorage: () => {},
 }));
-
-vi.mock("./CachePersistence", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./CachePersistence")>();
-  return {
-    ...actual,
-    initIndexedDB: initIndexedDBMock,
-    loadAllFromIndexedDB: loadAllFromIndexedDBMock,
-    loadItemFromIndexedDB: loadItemFromIndexedDBMock,
-    deleteItemFromIndexedDB: deleteItemFromIndexedDBMock,
-    deleteDatabase: deleteDatabaseMock,
-  };
-});
 
 import { AdvancedCache } from "./AdvancedCache";
 
@@ -52,38 +33,63 @@ const TEST_CONFIG: CacheConfig = {
   storageKey: "test_cache",
 };
 
-describe("AdvancedCache corrupt persistence handling", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.stubGlobal("indexedDB", {});
-    initIndexedDBMock.mockResolvedValue({ close: vi.fn() } as unknown as IDBDatabase);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("skips corrupt IndexedDB entries without wiping valid cached records", async () => {
+describe("AdvancedCache", () => {
+  it("skips corrupt records without losing valid ones during startup", async () => {
     const now = Date.now();
-    const validMeta: CacheItemMeta = {
-      value: [{ name: "README.md", path: "README.md", type: "file" }],
-      timestamp: now,
-      accessCount: 1,
-      lastAccess: now,
-    };
-
+    const data = { value: "cached", timestamp: now, accessCount: 1, lastAccess: now };
     loadAllFromIndexedDBMock.mockResolvedValueOnce([
-      { key: "corrupt:null", data: null, timestamp: now },
-      { key: "corrupt:partial", data: { value: "x" }, timestamp: now },
-      { key: "dir:main:", data: validMeta, timestamp: now },
+      { key: "wrong-time", data, timestamp: now - 1 },
+      { key: "wrong-type", data: { ...data, value: 42 }, timestamp: now },
+      { key: "valid", data, timestamp: now },
     ]);
-
-    const cache = new AdvancedCache<string, unknown>(TEST_CONFIG);
+    const cache = new AdvancedCache<string, string>({
+      ...TEST_CONFIG,
+      validateValue: (value) => typeof value === "string",
+    });
     await cache.initializePersistence();
-
-    expect(deleteDatabaseMock).not.toHaveBeenCalled();
-    await expect(cache.get("dir:main:")).resolves.toEqual(validMeta.value);
-    loadItemFromIndexedDBMock.mockResolvedValueOnce(undefined);
-    await expect(cache.get("corrupt:null")).resolves.toBeUndefined();
+    await expect(cache.get("wrong-time")).resolves.toBeUndefined();
+    await expect(cache.get("wrong-type")).resolves.toBeUndefined();
+    await expect(cache.get("valid")).resolves.toBe("cached");
   });
+
+  it("keeps unrelated entries while overwriting at capacity", async () => {
+    const cache = new AdvancedCache<string, number>({
+      ...TEST_CONFIG,
+      maxSize: 2,
+      enablePersistence: false,
+    });
+    await cache.set("a", 1);
+    await cache.set("b", 2);
+    await cache.set("b", 3);
+    await expect(cache.get("a")).resolves.toBe(1);
+    await expect(cache.get("b")).resolves.toBe(3);
+  });
+
+  it.each(["clear", "delete", "replace"])(
+    "does not revive a delayed read after %s",
+    async (action) => {
+      const cache = new AdvancedCache<string, string>(TEST_CONFIG);
+      await cache.initializePersistence();
+      const pending = Promise.withResolvers<CacheItemMeta>();
+      loadItemFromIndexedDBMock.mockReturnValueOnce(pending.promise);
+      const first = cache.get("doc");
+      const second = cache.get("doc");
+      if (action === "replace") {
+        await cache.set("doc", "fresh");
+      } else if (action === "delete") {
+        await cache.delete("doc");
+      } else {
+        await cache.clear();
+      }
+      pending.resolve({
+        value: "old",
+        timestamp: Date.now(),
+        accessCount: 1,
+        lastAccess: Date.now(),
+      });
+      const expected = action === "replace" ? "fresh" : undefined;
+      await expect(Promise.all([first, second])).resolves.toEqual([expected, expected]);
+      await expect(cache.get("doc")).resolves.toBe(expected);
+    },
+  );
 });

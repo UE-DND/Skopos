@@ -3,7 +3,6 @@ import {
   buildDbName,
   clearIndexedDB,
   clearLocalStorage,
-  deleteDatabase,
   deleteItemFromIndexedDB,
   deleteItemFromLocalStorage,
   getLocalStorageKeys,
@@ -12,6 +11,7 @@ import {
   loadAllFromIndexedDB,
   loadItemFromIndexedDB,
   loadItemFromLocalStorage,
+  pruneIndexedDB,
   saveItemToIndexedDB,
   saveItemToLocalStorage,
   type CacheConfig,
@@ -41,22 +41,12 @@ export class AdvancedCache<K extends string, V> {
   /** Native Map preserves insertion order for O(1) LRU eviction. */
   private readonly cache = new Map<K, CacheItemMeta>();
   private readonly dbName: string;
-  private useIndexedDB: boolean;
+  private readonly reads = new Map<K, Promise<CacheItemMeta | undefined>>();
   private db: IDBDatabase | null = null;
 
   constructor(private readonly config: CacheConfig) {
-    this.useIndexedDB = config.useIndexedDB;
     this.dbName = buildDbName(config.storageKey);
     this.scheduleCleanup();
-  }
-
-  private lruGet(key: K): CacheItemMeta | undefined {
-    const item = this.cache.get(key);
-    if (item !== undefined) {
-      this.cache.delete(key);
-      this.cache.set(key, item);
-    }
-    return item;
   }
 
   private lruSet(key: K, item: CacheItemMeta): void {
@@ -72,44 +62,41 @@ export class AdvancedCache<K extends string, V> {
   }
 
   public async initializePersistence(): Promise<void> {
-    if (this.useIndexedDB && typeof indexedDB !== "undefined") {
-      const clearHandle = (): void => {
-        this.db = null;
-      };
-      try {
-        this.db = await initIndexedDB(this.dbName, this.config, clearHandle);
-        await this.loadFromIndexedDB(this.db);
-      } catch (error: unknown) {
-        logger.warn(`IndexedDB初始化失败，尝试重新初始化: ${this.config.storageKey}`, error);
-        try {
-          this.db?.close();
-          this.db = null;
-          await deleteDatabase(this.dbName);
-          this.db = await initIndexedDB(this.dbName, this.config, clearHandle);
-          await this.loadFromIndexedDB(this.db);
-        } catch (retryError: unknown) {
-          logger.warn(
-            `IndexedDB重新初始化失败，回退到localStorage: ${this.config.storageKey}`,
-            retryError,
-          );
-          this.useIndexedDB = false;
-          this.loadFromLocalStorage();
-        }
-      }
-    } else if (typeof localStorage !== "undefined") {
-      this.loadFromLocalStorage();
+    if (!this.config.enablePersistence) {
+      return;
     }
+    if (this.config.useIndexedDB) {
+      try {
+        this.db = await initIndexedDB(this.dbName, this.config, () => {
+          this.db = null;
+          this.reads.clear();
+        });
+        await this.loadFromIndexedDB(this.db);
+        return;
+      } catch (error) {
+        this.db?.close();
+        this.db = null;
+        logger.warn(`IndexedDB初始化失败，回退到localStorage: ${this.config.storageKey}`, error);
+      }
+    }
+    this.loadFromLocalStorage();
   }
 
   async get(key: K): Promise<V | undefined> {
-    let item = this.lruGet(key);
+    let item = this.cache.get(key);
     if (item === undefined && this.config.enablePersistence) {
-      item =
-        this.useIndexedDB && this.db !== null
-          ? await loadItemFromIndexedDB(this.db, this.config, key)
-          : loadItemFromLocalStorage(this.config, key);
-      if (item !== undefined) {
-        this.lruSet(key, item);
+      if (this.db === null) {
+        item = loadItemFromLocalStorage(this.config, key);
+      } else {
+        const read = this.reads.get(key) ?? loadItemFromIndexedDB(this.db, this.config, key);
+        this.reads.set(key, read);
+        item = await read;
+        // A later write, deletion or clear supersedes the disk result.
+        if (this.reads.get(key) === read) {
+          this.reads.delete(key);
+        } else {
+          item = this.cache.get(key);
+        }
       }
     }
     if (item === undefined) {
@@ -122,6 +109,7 @@ export class AdvancedCache<K extends string, V> {
       return undefined;
     }
 
+    this.lruSet(key, item);
     item.accessCount++;
     item.lastAccess = now;
     if (this.config.enablePersistence) {
@@ -131,16 +119,17 @@ export class AdvancedCache<K extends string, V> {
   }
 
   async set(key: K, value: V): Promise<void> {
+    this.reads.delete(key);
     const load = this.cache.size / this.config.maxSize;
-    if (load >= this.config.memoryPressureThreshold) {
+    if (!this.cache.has(key) && load >= this.config.memoryPressureThreshold) {
       const ratio = load >= 0.95 ? 0.5 : load >= 0.9 ? 0.3 : 0.2;
-      const toRemove = Math.floor(this.config.maxSize * ratio);
+      const toRemove = Math.max(1, Math.floor(this.config.maxSize * ratio));
       const ranked = Array.from(this.cache.entries(), ([k, v]) => ({
         key: k,
         score: v.accessCount * 1000 + v.lastAccess,
       })).sort((a, b) => a.score - b.score);
       for (const { key: k } of ranked.slice(0, toRemove)) {
-        await this.delete(k);
+        void this.delete(k);
       }
     }
 
@@ -153,9 +142,10 @@ export class AdvancedCache<K extends string, V> {
   }
 
   async delete(key: K): Promise<boolean> {
+    this.reads.delete(key);
     const deleted = this.cache.delete(key);
-    if (deleted && this.config.enablePersistence) {
-      if (this.useIndexedDB && this.db !== null) {
+    if (this.config.enablePersistence) {
+      if (this.db !== null) {
         await deleteItemFromIndexedDB(this.db, this.config, key);
       } else {
         deleteItemFromLocalStorage(this.config, key);
@@ -165,18 +155,18 @@ export class AdvancedCache<K extends string, V> {
   }
 
   async clear(): Promise<void> {
+    this.reads.clear();
     this.cache.clear();
     if (this.config.enablePersistence) {
-      if (this.useIndexedDB && this.db !== null) {
+      if (this.db !== null) {
         await clearIndexedDB(this.db, this.config);
-      } else {
-        clearLocalStorage(this.config);
       }
+      clearLocalStorage(this.config);
     }
   }
 
   private async persistSave(key: string, item: CacheItemMeta): Promise<void> {
-    if (this.useIndexedDB && this.db !== null) {
+    if (this.db !== null) {
       await saveItemToIndexedDB(this.db, this.config, key, item);
     } else {
       saveItemToLocalStorage(this.config, key, item);
@@ -194,29 +184,26 @@ export class AdvancedCache<K extends string, V> {
     const now = Date.now();
     for (const [key, item] of this.cache) {
       if (now - item.timestamp > calculateTTL(this.config, item)) {
-        await this.delete(key);
-      }
-    }
-    if (this.config.enablePersistence && this.useIndexedDB && this.db !== null) {
-      const db = this.db;
-      for (const entry of (await loadAllFromIndexedDB(db, this.config)) as unknown[]) {
-        if (!isValidIndexedDBRecord(entry)) {
-          const key = extractRecordKey(entry);
-          logger.warn(`清理损坏的IndexedDB缓存项: ${key ?? "<unknown>"}`);
-          if (key !== undefined) {
-            await deleteItemFromIndexedDB(db, this.config, key);
-          }
-        } else if (now - entry.data.timestamp > calculateTTL(this.config, entry.data)) {
-          await deleteItemFromIndexedDB(db, this.config, entry.key);
+        if (this.db !== null) {
+          this.cache.delete(key);
+        } else {
+          await this.delete(key);
         }
       }
+    }
+    if (this.db !== null) {
+      await pruneIndexedDB(
+        this.db,
+        this.config,
+        (item) => now - item.timestamp > calculateTTL(this.config, item),
+      );
     }
   }
 
   private async loadFromIndexedDB(db: IDBDatabase): Promise<void> {
     const now = Date.now();
-    for (const entry of (await loadAllFromIndexedDB(db, this.config)) as unknown[]) {
-      if (!isValidIndexedDBRecord(entry)) {
+    for (const entry of await loadAllFromIndexedDB(db, this.config)) {
+      if (!isValidIndexedDBRecord(entry, this.config)) {
         logger.warn(`跳过损坏的IndexedDB缓存项: ${extractRecordKey(entry) ?? "<unknown>"}`);
       } else if (now - entry.timestamp <= calculateTTL(this.config, entry.data)) {
         this.lruSet(entry.key as K, entry.data);
@@ -229,8 +216,12 @@ export class AdvancedCache<K extends string, V> {
       const now = Date.now();
       for (const key of getLocalStorageKeys(this.config.storageKey)) {
         const item = loadItemFromLocalStorage(this.config, key);
-        if (item !== undefined && now - item.timestamp <= calculateTTL(this.config, item)) {
-          this.lruSet(key as K, item);
+        if (item !== undefined) {
+          if (now - item.timestamp > calculateTTL(this.config, item)) {
+            deleteItemFromLocalStorage(this.config, key);
+          } else {
+            this.lruSet(key as K, item);
+          }
         }
       }
     } catch (error: unknown) {
