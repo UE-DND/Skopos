@@ -35,13 +35,11 @@ export class SmartCache<K, V> {
     this.frequencyWeight = options.frequencyWeight ?? 1;
   }
 
-  private isExpired(entry: CacheEntry<V>): boolean {
+  private isExpired(entry: CacheEntry<V>, now = Date.now()): boolean {
     if (this.ttl === undefined) {
       return false;
     }
-    return (
-      Date.now() - (this.ttlMode === "sliding" ? entry.lastAccess : entry.createdAt) > this.ttl
-    );
+    return now - (this.ttlMode === "sliding" ? entry.lastAccess : entry.createdAt) > this.ttl;
   }
 
   get(key: K): V | null {
@@ -68,7 +66,8 @@ export class SmartCache<K, V> {
       value,
       createdAt: now,
       lastAccess: now,
-      hitCount: existing !== undefined ? existing.hitCount + 1 : 1,
+      hitCount:
+        existing !== undefined && !this.isExpired(existing, now) ? existing.hitCount + 1 : 1,
     });
   }
 
@@ -98,6 +97,14 @@ export class SmartCache<K, V> {
 
   private cleanup(): void {
     const now = Date.now();
+    for (const [key, entry] of this.cache) {
+      if (this.isExpired(entry, now)) {
+        this.cache.delete(key);
+      }
+    }
+    if (this.cache.size < this.maxSize * this.cleanupThreshold) {
+      return;
+    }
     const scored = Array.from(this.cache.entries(), ([key, entry]) => ({
       key,
       score:
