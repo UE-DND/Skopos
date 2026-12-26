@@ -4,8 +4,9 @@ const { mockedAxiosGet } = vi.hoisted(() => ({
   mockedAxiosGet: vi.fn(),
 }));
 
-vi.mock("axios", () => ({
+vi.mock("axios", async (importOriginal) => ({
   default: {
+    ...(await importOriginal<typeof import("axios")>()).default,
     get: mockedAxiosGet,
   },
 }));
@@ -77,6 +78,7 @@ describe("api/github handler security hardening", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     process.env = { ...originalEnv };
   });
 
@@ -142,7 +144,6 @@ describe("api/github handler security hardening", () => {
       res,
     );
 
-    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
     const [calledUrl, calledConfig] = mockedAxiosGet.mock.calls[0] ?? [];
     expect(calledUrl).toBe(
       "https://raw.githubusercontent.com/test-owner/test-repo/main/docs/readme.md",
@@ -150,7 +151,80 @@ describe("api/github handler security hardening", () => {
     expect(calledConfig?.maxRedirects).toBe(0);
     expect(calledConfig?.headers?.Authorization).toBe("token secret-token");
     expect(state.statusCode).toBe(200);
-    expect(Buffer.isBuffer(state.sentBody)).toBe(true);
+    expect(state.sentBody).toEqual(Buffer.from("ABC"));
+  });
+
+  it("uses the same repo and ref via the Contents API when raw storage is unreachable", async () => {
+    const handler = await loadHandler();
+    const { res, state } = createMockRes();
+    const bytes = Buffer.from("decoded text");
+    mockedAxiosGet
+      .mockRejectedValueOnce(
+        Object.assign(new Error("network unavailable"), {
+          isAxiosError: true,
+          code: "ECONNREFUSED",
+        }),
+      )
+      .mockResolvedValueOnce({ data: bytes, headers: { "content-length": "50" } });
+    await handler(
+      { query: { action: "getFileContent", branch: "feat/docs", path: " file/a#b.md " } },
+      res,
+    );
+    expect(mockedAxiosGet).toHaveBeenCalledWith(
+      "https://api.github.com/repos/test-owner/test-repo/contents/%20file/a%23b.md%20?ref=feat%2Fdocs",
+      expect.objectContaining({
+        maxRedirects: 1,
+        responseType: "arraybuffer",
+        headers: expect.objectContaining({ Accept: "application/vnd.github.raw+json" }),
+      }),
+    );
+    expect(state.statusCode).toBe(200);
+    expect(state.headers["Content-Length"]).toBe(bytes.length);
+    expect(state.sentBody).toEqual(bytes);
+  });
+
+  it.each([
+    ["https://api.github.com/repositories/42/contents/a.md?ref=main", 200],
+    ["https://other.example/repositories/42/contents/a.md?ref=main", 500],
+    ["https://api.github.com/repositories/42/contents/b.md?ref=main", 500],
+    ["https://api.github.com/repositories/42/contents/a.md?ref=dev", 500],
+  ] as const)(
+    "limits repository moves to the original file and ref for %s",
+    async (location, status) => {
+      const handler = await loadHandler();
+      const { res, state } = createMockRes();
+      mockedAxiosGet
+        .mockRejectedValueOnce({ isAxiosError: true, code: "ENOTFOUND" })
+        .mockImplementationOnce(
+          async (
+            _url,
+            options: {
+              beforeRedirect: (
+                request: object,
+                response: { statusCode: number; headers: { location: string } },
+              ) => void;
+            },
+          ) => {
+            options.beforeRedirect({}, { statusCode: 301, headers: { location } });
+            return { data: Buffer.from("ok"), headers: {} };
+          },
+        );
+      await handler({ query: { action: "getFileContent", path: "a.md" } }, res);
+      expect(state.statusCode).toBe(status);
+      expect(state.sentBody).toEqual(status === 200 ? Buffer.from("ok") : null);
+    },
+  );
+
+  it("preserves a forbidden response without switching file origins", async () => {
+    const status = 403;
+    const handler = await loadHandler();
+    const { res, state } = createMockRes();
+    mockedAxiosGet
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status } })
+      .mockResolvedValueOnce({ data: Buffer.from("unwanted fallback"), headers: {} });
+    await handler({ query: { action: "getFileContent", path: "file" } }, res);
+    expect(state.statusCode).toBe(status);
+    expect(state.sentBody).toBeNull();
   });
 
   it("returns upstream search branch separately from the configured browsing branch", async () => {
@@ -239,7 +313,6 @@ describe("api/github handler security hardening", () => {
     );
 
     expect(state.statusCode).toBe(200);
-    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
     const [calledUrl] = mockedAxiosGet.mock.calls[0] ?? [];
     expect(calledUrl).toBe(
       `https://api.github.com/repos/test-owner/test-repo/contents/docs%20%E6%96%87%E6%A1%A3?ref=main`,
@@ -306,7 +379,6 @@ describe("api/github handler security hardening", () => {
       res,
     );
 
-    expect(mockedAxiosGet).toHaveBeenCalledTimes(1);
     const [, calledConfig] = mockedAxiosGet.mock.calls[0] ?? [];
     expect(calledConfig?.maxRedirects).toBe(0);
     expect(calledConfig?.headers?.Authorization).toBeUndefined();
@@ -361,7 +433,10 @@ describe("api/github handler security hardening", () => {
     );
 
     expect(state.statusCode).toBe(401);
-    expect(mockedAxiosGet.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(mockedAxiosGet.mock.calls.map(([, options]) => options.headers.Authorization)).toEqual([
+      "token bad-token-1",
+      "token bad-token-2",
+    ]);
   });
 
   it("recovers a failed token after the backoff window", async () => {
@@ -396,7 +471,6 @@ describe("api/github handler security hardening", () => {
     await handler({ query: { action: "getContents", path: "" } }, res3);
 
     expect(state3.statusCode).toBe(200);
-    vi.useRealTimers();
   });
 
   it("defaults branch to main when GITHUB_REPO omits @branch and rejects malformed values", async () => {

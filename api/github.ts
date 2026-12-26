@@ -178,8 +178,10 @@ function copyFileResponseHeaders(res: VercelResponse, response: AxiosResponse<Ar
     return typeof v === "string" ? v : undefined;
   };
   res.setHeader("Content-Type", read("content-type") ?? "application/octet-stream");
+  // Axios can decompress the payload, so the upstream length may describe different bytes.
+  res.setHeader("Content-Length", response.data.byteLength);
+  res.setHeader("X-Content-Type-Options", "nosniff");
   for (const [header, outName] of [
-    ["content-length", "Content-Length"],
     ["content-disposition", "Content-Disposition"],
     ["cache-control", "Cache-Control"],
   ] as const) {
@@ -209,7 +211,12 @@ async function githubGet<T>(
   config?: Omit<AxiosRequestConfig, "headers"> & { accept?: string },
 ): Promise<AxiosResponse<T>> {
   const { accept, ...axiosConfig } = config ?? {};
-  const run = () => axios.get<T>(requestUrl, { ...axiosConfig, headers: getAuthHeaders(accept) });
+  const run = () =>
+    axios.get<T>(requestUrl, {
+      timeout: PROXY_REQUEST_TIMEOUT_MS,
+      ...axiosConfig,
+      headers: getAuthHeaders(accept),
+    });
   try {
     return await run();
   } catch (error) {
@@ -225,6 +232,61 @@ async function githubGet<T>(
       }
     }
     throw error;
+  }
+}
+
+const FILE_NETWORK_ERRORS = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ETIMEDOUT",
+  "ECONNABORTED",
+]);
+
+async function fetchRepoFile(repo: string, branch: string, filePath: string) {
+  const encodedPath = encodePathSegments(filePath);
+  const rawUrl = `https://raw.githubusercontent.com/${repo}/${encodePathSegments(branch)}/${encodedPath}`;
+  try {
+    return await githubGet<ArrayBuffer>(rawUrl, {
+      maxRedirects: 0,
+      responseType: "arraybuffer",
+      accept: "application/vnd.github.v3.raw",
+    });
+  } catch (error) {
+    // Some networks can reach the Contents API but not the raw file origin.
+    if (
+      !axios.isAxiosError(error) ||
+      error.response !== undefined ||
+      !FILE_NETWORK_ERRORS.has(error.code ?? "")
+    ) {
+      throw error;
+    }
+    const endpoint = `${GITHUB_API_BASE}/repos/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
+    return githubGet<ArrayBuffer>(endpoint, {
+      responseType: "arraybuffer",
+      accept: "application/vnd.github.raw+json",
+      maxRedirects: 1,
+      beforeRedirect: (_, { headers, statusCode }) => {
+        // Repository renames redirect to the same Contents resource under a numeric ID.
+        const location = URL.parse(headers["location"] ?? "", endpoint);
+        const movedPath = location?.pathname.match(/^\/repositories\/\d+\/contents\/(.+)$/u)?.[1];
+        if (
+          statusCode !== 301 ||
+          location?.origin !== GITHUB_API_BASE ||
+          location.username !== "" ||
+          location.password !== "" ||
+          movedPath === undefined ||
+          decodeURIComponent(movedPath) !== filePath ||
+          location.searchParams.size !== 1 ||
+          location.searchParams.get("ref") !== branch
+        ) {
+          throw new Error("Unexpected repository contents redirect");
+        }
+      },
+    });
   }
 }
 
@@ -261,9 +323,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       if (config !== null && getSingleQueryParam(req.query["includeSearchBranch"]) === "1") {
         try {
           const endpoint = `${GITHUB_API_BASE}/repos/${encodeURIComponent(config.repoOwner)}/${encodeURIComponent(config.repoName)}`;
-          const { data } = await githubGet<{ default_branch?: unknown }>(endpoint, {
-            timeout: PROXY_REQUEST_TIMEOUT_MS,
-          });
+          const { data } = await githubGet<{ default_branch?: unknown }>(endpoint);
           if (typeof data?.default_branch === "string" && data.default_branch.trim().length > 0) {
             searchBranch = data.default_branch.trim();
           }
@@ -415,7 +475,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
           "The url parameter is deprecated. Use path and optional branch instead.",
         );
       }
-      const normalizedPath = getSingleQueryParam(rawPath)?.trim().replace(/^\/+/u, "") ?? "";
+      const normalizedPath = getSingleQueryParam(rawPath)?.replace(/^\/+/u, "") ?? "";
       if (normalizedPath.length === 0) {
         return sendError(res, 400, "Missing path parameter");
       }
@@ -431,14 +491,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         return sendError(res, 400, "PDF preview requires a .pdf path");
       }
 
-      const rawUrl = `https://raw.githubusercontent.com/${repoOwner}/${repoName}/${encodePathSegments(branchToUse)}/${encodePathSegments(normalizedPath)}`;
       try {
-        const response = await githubGet<ArrayBuffer>(rawUrl, {
-          accept: "application/vnd.github.v3.raw",
-          responseType: "arraybuffer",
-          timeout: PROXY_REQUEST_TIMEOUT_MS,
-          maxRedirects: 0,
-        });
+        const response = await fetchRepoFile(
+          `${repoOwner}/${repoName}`,
+          branchToUse,
+          normalizedPath,
+        );
         const buffer = Buffer.from(response.data);
         if (inlinePdf) {
           if (!buffer.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
