@@ -183,6 +183,12 @@ describe("staticDataProvider", () => {
       true,
     );
 
+    expect(treeItems?.some((item) => item.path === "docs/.gitkeep")).toBe(false);
+    expect(staticDataProvider.resolveAssetUrl("docs/.gitkeep", "master")).toBeNull();
+    expect(staticDataProvider.resolveAssetUrl(".gitignore", "master")).toEqual({
+      storage: "remote",
+      url: "https://raw.githubusercontent.com/UE-DND/Skopos/mastersha/.gitignore",
+    });
     staticDataProvider.clearCache();
     expect(staticDataProvider.resolveAssetUrl(".github/assets/dark.png", "master")).toBeNull();
   });
@@ -281,6 +287,11 @@ describe("staticDataProvider", () => {
     { htmlUrl: "javascript:void(0)" },
     { remoteUrl: "data:text/plain,invalid" },
     { path: "../a.txt" },
+    { path: "missing/a.txt" },
+    { path: "/a.txt" },
+    { downloadPath: "/static-repo/files/../manifest.json" },
+    { downloadPath: "/api/github" },
+    { remoteUrl: "https://user:pass@example.org/file" },
   ])("rejects an invalid entry without poisoning the next index load %j", async (patch) => {
     const entry = { name: "a.txt", path: "a.txt", type: "file", sha: "abc", ...patch };
     vi.stubGlobal(
@@ -293,6 +304,38 @@ describe("staticDataProvider", () => {
     );
     await expect(staticDataProvider.getContents("")).rejects.toThrow("静态分支索引格式无效");
     await expect(staticDataProvider.getContents("docs")).resolves.toHaveLength(4);
+  });
+
+  it.each([
+    "/other/tree.json",
+    "/static-repo/branches/%2e%2e/tree.json",
+    "/static-repo/branches/../tree.json",
+  ])("rejects a manifest outside the snapshot tree namespace (%s)", async (treePath) => {
+    const manifest = {
+      ...SAMPLE_MANIFEST,
+      branches: {
+        master: { ...SAMPLE_MANIFEST.branches["master"], treePath },
+      },
+    };
+    vi.stubGlobal("fetch", async () => Response.json(manifest));
+    await expect(staticDataProvider.getRepoInfo()).rejects.toThrow("manifest.json");
+  });
+
+  it("accepts children before their directory but rejects files used as directories", async () => {
+    const child = { name: "x", path: "parent/x", type: "file", sha: "file" };
+    const parent = { name: "parent", path: "parent", type: "file", sha: "parent" };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json(SAMPLE_MANIFEST))
+        .mockResolvedValueOnce(Response.json({ ...MASTER_TREE, entries: [child, parent] }))
+        .mockResolvedValueOnce(
+          Response.json({ ...MASTER_TREE, entries: [child, { ...parent, type: "dir" }] }),
+        ),
+    );
+    await expect(staticDataProvider.getContents("")).rejects.toThrow("静态分支索引格式无效");
+    await expect(staticDataProvider.getContents("parent")).resolves.toMatchObject([child]);
   });
 
   it("rejects duplicate paths rather than displaying conflicting search and download entries", async () => {

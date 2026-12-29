@@ -25,20 +25,11 @@ export function isBundledStaticAssetUrl(url: string): boolean {
   if (trimmed === "" || staticBase === "") {
     return false;
   }
-  const prefix = `${staticBase}/`;
-  if (trimmed.startsWith("/")) {
-    return trimmed.startsWith(prefix);
+  const origin = typeof window === "undefined" ? undefined : window.location.origin;
+  if (!trimmed.startsWith("/") && (origin === undefined || !/^https?:\/\//iu.test(trimmed))) {
+    return false;
   }
-  if (/^https?:\/\//u.test(trimmed)) {
-    if (typeof window === "undefined" || window.location?.origin === undefined) {
-      return false;
-    }
-    try {
-      const parsed = new URL(trimmed);
-      return parsed.origin === window.location.origin && parsed.pathname.startsWith(prefix);
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  const base = origin ?? "https://localhost";
+  const parsed = URL.parse(trimmed, base);
+  return parsed?.origin === base && parsed.pathname.startsWith(`${staticBase}/`);
 }
