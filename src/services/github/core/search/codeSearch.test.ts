@@ -45,7 +45,7 @@ describe("searchCodeWithApi", () => {
       data: {
         status: "success",
         data: {
-          totalCount: 1,
+          totalCount: 2,
           items: [
             {
               name: "guide.md",
@@ -55,7 +55,7 @@ describe("searchCodeWithApi", () => {
               textMatches: [{ fragment: "前端\n  hello   world  后端" }],
             },
             {
-              path: "/notes/a b.md",
+              path: "/docs/notes/a b.md",
               name: "",
               textMatches: [{ fragment: "" }],
             },
@@ -67,8 +67,8 @@ describe("searchCodeWithApi", () => {
     const results = await searchCodeWithApi({
       keyword: "hello",
       branch: "feat/1.0",
-      pathPrefix: "docs",
-      extensions: ["md", ".TS"],
+      pathPrefix: "/docs/",
+      extensions: ["md", ".TS", " MD ", ".", ""],
       limit: 50,
     });
 
@@ -96,9 +96,34 @@ describe("searchCodeWithApi", () => {
     const second = results.items[1];
     expect(second).toMatchObject({
       name: "a b.md",
-      path: "notes/a b.md",
-      htmlUrl: "https://github.com/owner/repo/blob/feat/1.0/notes/a%20b.md",
+      path: "docs/notes/a b.md",
+      htmlUrl: "https://github.com/owner/repo/blob/feat/1.0/docs/notes/a%20b.md",
     });
+  });
+
+  it("filters by exact directory and extension and excludes malformed paths", async () => {
+    const entries = [
+      "docs/.ts",
+      "docs/note.ts",
+      "Docs/test.ts",
+      "docs/../other.ts",
+      "docs-v2/a.ts",
+      "docs/a.txt",
+    ];
+    axiosGet.mockResolvedValue({
+      data: {
+        status: "success",
+        data: { items: entries.map((path) => ({ path, name: "wrong" })) },
+      },
+    });
+    const result = await searchCodeWithApi({
+      keyword: "abc",
+      branch: "main",
+      pathPrefix: "docs/",
+      extensions: [".TS"],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(["note.ts"]);
+    expect(result.incomplete).toBe(true);
   });
 
   it("reports upstream incomplete results and the result limit", async () => {

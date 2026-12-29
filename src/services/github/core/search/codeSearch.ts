@@ -4,6 +4,8 @@ import { getGithubConfig, isStaticDataMode } from "@/config";
 import { logger } from "@/utils/logging/logger";
 import { createAbortError, isAbortError, throwIfAborted } from "@/utils/network/abort";
 import { buildGitHubRawUrl, buildGitHubWebUrl } from "../../providers";
+import { isRepoPath, normalizeFilePath } from "../content/pathUtils";
+import { fileExtension, getSearchScope } from "./filters";
 
 export interface CodeSearchOptions {
   keyword: string;
@@ -32,7 +34,6 @@ const codeSearchSchema = z.object({
     incompleteResults: z.boolean().optional(),
     items: z.array(
       z.object({
-        name: z.string().optional(),
         path: z.string(),
         sha: z.string().optional(),
         textMatches: z.array(z.object({ fragment: z.string() })).optional(),
@@ -56,15 +57,12 @@ export async function searchCodeWithApi(
     keyword,
     limit: String(options.limit ?? 100),
   });
-  const pathPrefix = options.pathPrefix?.trim() ?? "";
-  if (pathPrefix.length > 0) {
-    params.set("pathPrefix", pathPrefix);
+  const { prefix, extensions } = getSearchScope(options.pathPrefix, options.extensions);
+  if (prefix !== "") {
+    params.set("pathPrefix", prefix.slice(0, -1));
   }
-  const extensions = (options.extensions ?? [])
-    .map((e) => e.trim().toLowerCase().replace(/^\./, ""))
-    .filter(Boolean);
-  if (extensions.length > 0) {
-    params.set("extensions", extensions.join(","));
+  if (extensions.size > 0) {
+    params.set("extensions", [...extensions].join(","));
   }
 
   try {
@@ -79,16 +77,21 @@ export async function searchCodeWithApi(
 
     const safeBranch = options.branch.trim();
     const items: CodeSearchResultItem[] = [];
+    let skippedInvalidPath = false;
     for (const item of payload.data.items) {
-      const path = item.path.replace(/^\/+/u, "");
-      if (path.length === 0) {
+      const path = normalizeFilePath(item.path);
+      if (!isRepoPath(path)) {
+        skippedInvalidPath = true;
         continue;
       }
-      const fallbackName = path.slice(path.lastIndexOf("/") + 1);
-      const name = item.name !== undefined && item.name.length > 0 ? item.name : fallbackName;
-      const dot = fallbackName.lastIndexOf(".");
-      const extension =
-        dot > 0 && dot < fallbackName.length - 1 ? fallbackName.slice(dot + 1).toLowerCase() : "";
+      if (!path.startsWith(prefix)) {
+        continue;
+      }
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      const extension = fileExtension(name);
+      if (extensions.size > 0 && !extensions.has(extension)) {
+        continue;
+      }
       const snippet = item.textMatches?.[0]?.fragment.replace(/\s+/g, " ").trim().slice(0, 180);
 
       items.push({
@@ -106,10 +109,12 @@ export async function searchCodeWithApi(
     return {
       items,
       incomplete:
+        skippedInvalidPath ||
         payload.data.incompleteResults === true ||
         (payload.data.totalCount ?? 0) > payload.data.items.length,
     };
   } catch (error) {
+    throwIfAborted(options.signal);
     const cause = error instanceof Error ? error : new Error(String(error));
     if (isAbortError(cause)) {
       throw createAbortError("Request aborted");

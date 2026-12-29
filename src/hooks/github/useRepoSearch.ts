@@ -19,10 +19,6 @@ export interface RepoSearchApiItem extends GitHubContent {
 
 export type RepoSearchItem = RepoSearchCodeItem | RepoSearchApiItem;
 
-export const sanitizeExtensions = (extensions: string[]): string[] => [
-  ...new Set(extensions.map((v) => v.trim().toLowerCase().replace(/^\./, "")).filter(Boolean)),
-];
-
 export function mergeSearchResults(
   codeItems: RepoSearchCodeItem[],
   treesItems: RepoSearchApiItem[],
@@ -96,7 +92,7 @@ export function useRepoSearch(branch: string) {
     setFailed(false);
     setResult(undefined);
     setLoading(true);
-    const extensions = sanitizeExtensions(extensionInput.split(/[,，\s]+/u));
+    const extensions = extensionInput.split(/[,，\s]+/u);
 
     try {
       const [paths, code] = await Promise.allSettled([
@@ -122,9 +118,7 @@ export function useRepoSearch(branch: string) {
           : [];
       const codeItems =
         code.status === "fulfilled"
-          ? code.value.items
-              .filter((item) => pathPrefix === "" || item.path.startsWith(`${pathPrefix}/`))
-              .map((item) => ({ ...item, source: "code-search" as const }))
+          ? code.value.items.map((item) => ({ ...item, source: "code-search" as const }))
           : [];
       setResult({
         keyword,

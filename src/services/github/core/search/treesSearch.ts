@@ -2,6 +2,7 @@ import type { GitHubContent } from "@/types";
 import { throwIfAborted } from "@/utils/network/abort";
 import { buildGitHubRawUrl, buildGitHubWebUrl } from "../../providers";
 import { GITHUB_REPO_NAME, GITHUB_REPO_OWNER } from "../Config";
+import { fileExtension, getSearchScope } from "./filters";
 import { getBranchTreeListing } from "./trees";
 
 type FileTypeFilter = string | string[] | undefined;
@@ -15,38 +16,29 @@ export async function searchBranchWithTreesApi(
 ): Promise<{ items: GitHubContent[]; truncated: boolean }> {
   throwIfAborted(signal);
 
+  const normalizedTerm = searchTerm.trim().toLowerCase();
+  if (normalizedTerm === "") {
+    return { items: [], truncated: false };
+  }
   const listing = await getBranchTreeListing(branch, signal);
+  throwIfAborted(signal);
   if (listing === null) {
     throw new Error("Branch tree unavailable");
   }
 
-  const normalizedTerm = searchTerm.trim().toLowerCase();
-  const normalizedPrefix = pathPrefix.replace(/\/+$/u, "");
-  const extFilters = new Set(
-    (Array.isArray(fileTypeFilter) ? fileTypeFilter : [fileTypeFilter])
-      .map((v) => v?.trim().toLowerCase().replace(/^\./, "") ?? "")
-      .filter(Boolean),
-  );
-
+  const { prefix, extensions } = getSearchScope(pathPrefix, fileTypeFilter);
   const items: GitHubContent[] = [];
   for (const item of listing.tree) {
-    if (item.type !== "blob") {
+    const itemPath = item.path;
+    if (item.type !== "blob" || itemPath === undefined || !itemPath.startsWith(prefix)) {
       continue;
     }
-    const itemPath = item.path ?? "";
     if (!itemPath.toLowerCase().includes(normalizedTerm)) {
       continue;
     }
-    if (normalizedPrefix !== "" && !itemPath.startsWith(`${normalizedPrefix}/`)) {
-      continue;
-    }
-
     const fileName = itemPath.slice(itemPath.lastIndexOf("/") + 1);
-    if (extFilters.size > 0) {
-      const dot = fileName.lastIndexOf(".");
-      if (!extFilters.has(dot !== -1 ? fileName.slice(dot + 1).toLowerCase() : "")) {
-        continue;
-      }
+    if (extensions.size > 0 && !extensions.has(fileExtension(fileName))) {
+      continue;
     }
 
     items.push({

@@ -68,6 +68,34 @@ describe("searchBranchWithTreesApi", () => {
     expect(result.items.map((item) => item.path)).toEqual(["docs/en/guide.md"]);
   });
 
+  it("does not match a whole repository for whitespace", async () => {
+    mockedGetBranchTree.mockResolvedValue(null);
+    await expect(searchBranchWithTreesApi("  ", "main")).resolves.toEqual({
+      items: [],
+      truncated: false,
+    });
+  });
+
+  it("accepts surrounding slashes but treats a single leading dot as part of the filename", async () => {
+    mockedGetBranchTree.mockResolvedValue({
+      truncated: false,
+      tree: [
+        { type: "blob", path: "docs/.ts" },
+        { type: "blob", path: "docs/test.TS" },
+      ],
+    });
+    const result = await searchBranchWithTreesApi("ts", "main", "/docs/", "ts");
+    expect(result.items.map((item) => item.path)).toEqual(["docs/test.TS"]);
+  });
+
+  it("discards a listing returned after cancellation", async () => {
+    const controller = new AbortController();
+    mockedGetBranchTree.mockResolvedValue({ truncated: false, tree: [] });
+    const result = searchBranchWithTreesApi("docs", "main", "", undefined, controller.signal);
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("distinguishes an unavailable tree from an empty result", async () => {
     mockedGetBranchTree.mockResolvedValue(null);
     await expect(searchBranchWithTreesApi("guide", "main")).rejects.toThrow(

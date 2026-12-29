@@ -5,6 +5,7 @@ import type { StaticFileStorage } from "@/types";
 import { SmartCache } from "@/utils/cache/SmartCache";
 import { createAbortError, isAbortError, throwIfAborted } from "@/utils/network/abort";
 import { staticDataProvider } from "../../providers";
+import { isRepoPath } from "../content/pathUtils";
 
 export interface GitTreeItem {
   path?: string;
@@ -25,7 +26,7 @@ export interface BranchTreeListing {
 const treeSchema = z.object({
   tree: z.array(
     z.object({
-      path: z.string().min(1),
+      path: z.string().refine(isRepoPath),
       type: z.enum(["blob", "tree", "commit"]),
       size: z.int().nonnegative().exactOptional(),
       sha: z.string().exactOptional(),
@@ -81,6 +82,7 @@ export async function getBranchTreeListing(
 
   if (isStaticDataMode()) {
     const tree = await staticDataProvider.getBranchTree(normalizedBranch, signal);
+    throwIfAborted(signal);
     return tree === null ? null : { tree, truncated: false };
   }
 
@@ -127,6 +129,7 @@ export async function getBranchTreeListing(
       return listing;
     })
     .catch((error: unknown) => {
+      throwIfAborted(signal);
       if (isAbortError(error)) {
         throw createAbortError("Request aborted");
       }
