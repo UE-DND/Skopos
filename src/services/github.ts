@@ -5,10 +5,9 @@ import { getContents, getFileContent } from "./github/core/content/service";
 import { hydrateInitialContent } from "./github/core/content/hydrationStore";
 import { staticDataProvider, type RepoMetadata } from "./github/providers";
 import {
-  getCurrentProxyService,
   markProxyServiceFailed,
   markProxyServiceSucceeded,
-  transformImageUrl,
+  getImageSources,
 } from "./github/proxy/ProxyHealthManager";
 
 type SearchServiceModule = typeof import("./github/core/search");
@@ -65,7 +64,6 @@ export const GitHub = {
   Proxy: {
     markProxyServiceFailed,
     markProxyServiceSucceeded,
-    getCurrentProxyService,
-    transformImageUrl,
+    getImageSources,
   },
 } as const;

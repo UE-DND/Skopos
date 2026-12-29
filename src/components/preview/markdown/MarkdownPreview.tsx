@@ -19,7 +19,6 @@ import { MarkdownPreviewSkeleton } from "@/components/ui/skeletons";
 import { useContentContext } from "@/contexts/unified";
 import type { MarkdownPreviewProps } from "./types";
 import { createMarkdownStyles } from "./styles/markdownStyles";
-import { createImageLoadingState, type ImageLoadingState } from "./utils/imageUtils";
 import { MarkdownCodeBlock, MarkdownTable } from "./components/CopyableBlock";
 import { MarkdownImage } from "./components/MarkdownImage";
 import { MarkdownLink } from "./components/MarkdownLink";
@@ -90,7 +89,8 @@ export default function MarkdownPreview({
   const theme = useTheme();
   const { route, repoBranch } = useContentContext();
   const markdownRef = useRef<HTMLDivElement>(null);
-  const imageStateRef = useRef<ImageLoadingState>(createImageLoadingState());
+  const sourcePath =
+    previewingItem?.path ?? (route.path === "" ? "README.md" : `${route.path}/README.md`);
   const [latexCount, setLatexCount] = useState(0);
   const hasReadmeContent = readmeContent !== null && readmeContent.length > 0;
 
@@ -118,13 +118,6 @@ export default function MarkdownPreview({
     }, 500);
     return () => window.clearTimeout(timer);
   }, [hasReadmeContent, readmeContent]);
-
-  useEffect(() => {
-    const timers = imageStateRef.current.imageTimers;
-    return () => {
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
-  }, []);
 
   useEffect(() => {
     if (route.anchor === undefined || loadingReadme || markdownRef.current === null) {
@@ -162,27 +155,18 @@ export default function MarkdownPreview({
                 href === undefined || href.trim().length === 0 ? (
                   <>{children}</>
                 ) : (
-                  <MarkdownLink
-                    href={href}
-                    sourcePath={
-                      previewingItem?.path ??
-                      (route.path === "" ? "README.md" : `${route.path}/README.md`)
-                    }
-                    {...props}
-                  >
+                  <MarkdownLink {...props} href={href} sourcePath={sourcePath}>
                     {children}
                   </MarkdownLink>
                 ),
-              img: ({ src, alt, style: imageStyle, ...props }) =>
+              img: ({ src, node: _node, ...props }) =>
                 typeof src !== "string" || src.trim().length === 0 ? null : (
                   <MarkdownImage
-                    src={src}
-                    alt={alt ?? ""}
-                    style={imageStyle}
-                    previewingItem={previewingItem ?? null}
-                    imageState={imageStateRef.current}
-                    repoBranch={repoBranch}
                     {...props}
+                    key={JSON.stringify([repoBranch, sourcePath, src])}
+                    src={src}
+                    sourcePath={sourcePath}
+                    repoBranch={repoBranch}
                   />
                 ),
               code: MarkdownCode,

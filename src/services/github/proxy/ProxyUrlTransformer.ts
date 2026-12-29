@@ -1,7 +1,15 @@
-import { logger } from "@/utils/logging/logger";
 import { getGithubConfig, isStaticDataMode } from "@/config";
-import { GITHUB_REPO_BRANCH } from "../core/Config";
-import { isBundledStaticAssetUrl, staticDataProvider } from "../providers";
+import { resolveRepoRelativePath } from "@/utils/routing/urlManager";
+import {
+  buildRepoFileContentApiUrl,
+  buildServerApiUrlForGitHubResource,
+} from "../core/content/serverApiUrls";
+import { buildGitHubRawUrl, isBundledStaticAssetUrl, staticDataProvider } from "../providers";
+
+interface ImageSource {
+  url: string;
+  proxy?: string;
+}
 
 function applyProxyToUrl(url: string, proxyUrl: string): string {
   const proxy = proxyUrl.trim();
@@ -39,71 +47,69 @@ function proxySources(url: string, proxies: readonly string[]) {
   return sources;
 }
 
-function resolveRelativeRepoPath(markdownFilePath: string, normalizedSrc: string): string {
-  const slash = markdownFilePath.lastIndexOf("/");
-  const baseSegments = slash === -1 ? [] : markdownFilePath.slice(0, slash).split("/");
-  const combined = normalizedSrc.startsWith("/")
-    ? normalizedSrc.split("/")
-    : [...baseSegments, ...normalizedSrc.split("/")];
-  const resolved: string[] = [];
-  for (const segment of combined) {
-    if (segment === "" || segment === ".") {
-      continue;
-    }
-    if (segment === "..") {
-      resolved.pop();
-    } else {
-      resolved.push(segment);
-    }
-  }
-  return resolved.join("/");
+function remoteSources(url: string, proxies: readonly string[]): ImageSource[] {
+  return [...proxySources(url, proxies), { url }];
 }
 
-function transformImageUrl(
-  src: string | undefined,
-  markdownFilePath: string,
-  getProxiedUrlSync: (url: string) => string,
-  branch?: string,
-): string | undefined {
-  if (src === undefined || src === "") {
-    return undefined;
+function imageSources(
+  src: string,
+  sourcePath: string,
+  branch: string,
+  proxies: readonly string[],
+): ImageSource[] {
+  const link = src.trim().replaceAll("\\", "/");
+  const staticMode = isStaticDataMode();
+  if (staticMode && isBundledStaticAssetUrl(link)) {
+    return [{ url: link }];
   }
-  const normalizedSrc = src.replace(/\\/g, "/");
-  if (isBundledStaticAssetUrl(normalizedSrc)) {
-    return normalizedSrc;
-  }
-
-  if (/^https?:\/\//u.test(normalizedSrc)) {
-    try {
-      if (!/(^|\.)github(?:usercontent)?\.com$/u.test(new URL(normalizedSrc).hostname)) {
-        return normalizedSrc;
-      }
-    } catch {
-      logger.warn("解析图片URL主机失败，按原逻辑处理");
+  if (/^(?:[a-z][\w+.-]*:|\/\/)/iu.test(link)) {
+    const parsed = URL.parse(link.startsWith("//") ? `https:${link}` : link);
+    if (
+      parsed === null ||
+      !/^https?:$/u.test(parsed.protocol) ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return [];
     }
-    return getProxiedUrlSync(normalizedSrc);
-  }
-
-  const fullPath = resolveRelativeRepoPath(markdownFilePath, normalizedSrc);
-  const activeBranch = branch ?? GITHUB_REPO_BRANCH;
-
-  if (isStaticDataMode()) {
-    const resolved = staticDataProvider.resolveAssetUrl(fullPath, activeBranch);
-    if (resolved !== null) {
-      return resolved.storage === "bundled" || resolved.storage === "lfs"
-        ? resolved.url
-        : getProxiedUrlSync(resolved.url);
+    if (
+      !parsed.hostname.endsWith(".githubusercontent.com") &&
+      parsed.hostname !== "github.githubassets.com"
+    ) {
+      return [{ url: parsed.href }];
     }
+    if (staticMode) {
+      return remoteSources(parsed.href, proxies);
+    }
+    parsed.protocol = "https:";
+    const hash = parsed.hash;
+    parsed.hash = "";
+    return [{ url: buildServerApiUrlForGitHubResource(parsed.href, branch) + hash }];
   }
 
+  const split = link.search(/[?#]/u);
+  const path = split === -1 ? link : link.slice(0, split);
+  const suffix = link.slice(path.length);
+  const fullPath = resolveRepoRelativePath(sourcePath, path);
+  if (path === "" || !fullPath) {
+    return [];
+  }
+  const hash = suffix.indexOf("#");
+  const fragment = hash === -1 ? "" : suffix.slice(hash);
+  if (!staticMode) {
+    return [{ url: buildRepoFileContentApiUrl(fullPath, branch) + fragment }];
+  }
+  const asset = staticDataProvider.resolveAssetUrl(fullPath, branch);
+  if (asset !== null) {
+    // Signed queries must survive byte-for-byte, even if the document adds ?raw=true.
+    const anchor = asset.url.indexOf("#");
+    const base = anchor === -1 ? asset.url : asset.url.slice(0, anchor);
+    const query = base.includes("?") ? "" : suffix.slice(0, suffix.length - fragment.length);
+    const url = base + query + (fragment || asset.url.slice(base.length));
+    return asset.storage === "remote" ? remoteSources(url, proxies) : [{ url }];
+  }
   const { repoOwner, repoName } = getGithubConfig();
-  return getProxiedUrlSync(
-    `https://raw.githubusercontent.com/${repoOwner}/${repoName}/${activeBranch}/${fullPath}`,
-  );
+  return remoteSources(buildGitHubRawUrl(repoOwner, repoName, branch, fullPath) + suffix, proxies);
 }
 
-export const ProxyUrlTransformer = {
-  applyProxyToUrl,
-  proxySources,
-  transformImageUrl,
-};
+export const ProxyUrlTransformer = { applyProxyToUrl, proxySources, imageSources };

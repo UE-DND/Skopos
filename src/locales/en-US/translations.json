@@ -151,6 +151,9 @@
       }
     },
     "markdown": {
+      "imageUnavailable": "Unable to load image",
+      "namedImageUnavailable": "Unable to load “@@name@@”",
+      "retryImage": "Retry",
       "copy": {
         "button": "Copy Code",
         "copied": "Copied",

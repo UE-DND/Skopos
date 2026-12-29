@@ -57,8 +57,7 @@ body {
   transition: opacity 0.5s ease-in-out;
 }
 
-.markdown-body img.loaded,
-.markdown-body img.failed {
+.markdown-body img.loaded {
   opacity: 1;
 }
 
@@ -71,8 +70,10 @@ body {
   }
 }
 
-.markdown-fade-in {
-  animation: fadeIn 0.25s ease forwards;
+@media (prefers-reduced-motion: no-preference) {
+  .markdown-fade-in {
+    animation: fadeIn 0.25s ease forwards;
+  }
 }
 
 [data-theme="dark"] .markdown-body hr {

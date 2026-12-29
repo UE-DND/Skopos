@@ -1,135 +1,134 @@
-import React, { useState } from "react";
-import { Box, Button, Typography, alpha, useTheme } from "@mui/material";
-import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import { useStaticSvgImageUrl } from "@/hooks/useStaticSvgImageUrl";
-import { g3BorderRadius, G3_PRESETS } from "@/theme/g3Curves";
-import type { GitHubContent } from "@/types";
 import {
-  transformImageSrc,
-  handleImageError,
-  handleImageLoad,
-  type ImageLoadingState,
-} from "../utils/imageUtils";
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useState,
+  type ImgHTMLAttributes,
+} from "react";
+import { Box, Button, Typography } from "@mui/material";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
+import { useI18n } from "@/contexts/I18nContext";
+import { useStaticSvgImageUrl } from "@/hooks/useStaticSvgImageUrl";
+import { GitHub } from "@/services/github";
+import { g3BorderRadius, G3_PRESETS } from "@/theme/g3Curves";
+import { InsideMarkdownLink } from "./MarkdownLink";
 
-interface MarkdownImageProps extends Omit<
-  React.ImgHTMLAttributes<HTMLImageElement>,
-  "src" | "alt" | "style" | "onLoad" | "onError"
-> {
+interface MarkdownImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   src: string;
-  alt?: string;
-  style?: React.CSSProperties | undefined;
-  previewingItem: GitHubContent | null;
-  imageState: ImageLoadingState;
+  sourcePath: string;
   repoBranch: string;
 }
 
 export function MarkdownImage({
   src,
-  alt,
-  style,
-  previewingItem,
-  imageState,
+  alt = "",
+  sourcePath,
   repoBranch,
+  className,
+  srcSet,
   ...rest
 }: MarkdownImageProps) {
-  const theme = useTheme();
-  const normalizedSrc = src.trim();
-  const [isImageLoaded, setIsImageLoaded] = useState(false);
-  const [isImageFailed, setIsImageFailed] = useState(imageState.failedImages.has(normalizedSrc));
+  const { t } = useI18n();
+  const statusId = useId();
+  const linked = useContext(InsideMarkdownLink);
+  const [sources, setSources] = useState(() =>
+    GitHub.Proxy.getImageSources(src, sourcePath, repoBranch),
+  );
+  const [index, setIndex] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const current = sources[index];
+  const image = useStaticSvgImageUrl(current?.url);
 
-  const imgSrc = transformImageSrc(src, previewingItem, repoBranch);
-  const stateKey = imgSrc.trim() || normalizedSrc;
-  const image = useStaticSvgImageUrl(stateKey);
-
-  const handleRetry = (): void => {
-    imageState.failedImages.delete(normalizedSrc);
-    imageState.failedImages.delete(stateKey);
-    setIsImageLoaded(false);
-    setIsImageFailed(false);
-    if (image.isStaticSvg) {
-      image.retry();
+  function advance() {
+    if (current?.proxy !== undefined) {
+      GitHub.Proxy.markProxyServiceFailed(current.proxy);
     }
-  };
+    setLoaded(false);
+    setIndex(index + 1);
+  }
 
-  if (isImageFailed || image.failed) {
+  const onTimeout = useEffectEvent(advance);
+
+  // Only time out fallbacks. A lazy image can wait offscreen indefinitely.
+  useEffect(() => {
+    if (index === 0 || current === undefined || loaded) {
+      return;
+    }
+    const timer = window.setTimeout(onTimeout, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [index, current, loaded]);
+
+  if (current === undefined || image.failed) {
     return (
       <Box
+        component="span"
         sx={{
-          position: "relative",
-          my: "1em",
-          border: `1px dashed ${theme.palette.error.main}`,
-          borderRadius: g3BorderRadius(G3_PRESETS.card),
-          p: 2,
-          display: "flex",
-          flexDirection: "column",
+          display: "inline-flex",
+          flexWrap: "wrap",
           alignItems: "center",
-          justifyContent: "center",
-          minHeight: "100px",
-          bgcolor: alpha(theme.palette.error.main, 0.05),
+          gap: 1,
+          maxWidth: "100%",
+          boxSizing: "border-box",
+          px: 1.5,
+          py: 1,
+          bgcolor: "action.hover",
+          borderRadius: g3BorderRadius(G3_PRESETS.card),
         }}
       >
-        <ErrorOutlineIcon color="error" sx={{ fontSize: 40, mb: 1 }} />
-        <Typography variant="body2" color="error" gutterBottom>
-          图片加载失败
-        </Typography>
         <Typography
-          variant="caption"
-          color="textSecondary"
-          sx={{ maxWidth: "90%", wordBreak: "break-all", textAlign: "center", mb: 1 }}
+          component="span"
+          variant="body2"
+          id={statusId}
+          role="status"
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 1,
+            overflowWrap: "anywhere",
+            textWrap: "balance",
+          }}
         >
-          {stateKey}
+          <ErrorOutlineIcon color="action" fontSize="small" />
+          {alt.trim() === ""
+            ? t("ui.markdown.imageUnavailable")
+            : t("ui.markdown.namedImageUnavailable", { name: alt })}
         </Typography>
-        <Button
-          startIcon={<RefreshIcon />}
-          size="small"
-          variant="outlined"
-          color="primary"
-          onClick={handleRetry}
-        >
-          重试加载
-        </Button>
+        {!linked && sources.length > 0 && (
+          <Button
+            variant="outlined"
+            aria-describedby={statusId}
+            sx={{ minWidth: 44, minHeight: 44, textTransform: "none" }}
+            onClick={() => {
+              setSources(GitHub.Proxy.getImageSources(src, sourcePath, repoBranch));
+              setIndex(0);
+              setLoaded(false);
+              image.retry();
+            }}
+          >
+            {t("ui.markdown.retryImage")}
+          </Button>
+        )}
       </Box>
     );
   }
 
   return (
     <img
-      src={image.src}
-      style={{
-        maxWidth: "100%",
-        height: "auto",
-        opacity: isImageLoaded ? 1 : 0.7,
-        transition: "opacity 0.3s ease",
-        ...style,
-      }}
-      alt={alt ?? "图片"}
       {...rest}
+      key={index}
+      alt={alt}
+      src={image.src}
+      srcSet={index === 0 ? srcSet : undefined}
       loading="lazy"
-      className={isImageLoaded ? "loaded" : undefined}
-      onLoad={(e) =>
-        handleImageLoad(
-          image.isStaticSvg ? stateKey : e.currentTarget.src,
-          imageState,
-          setIsImageLoaded,
-        )
-      }
-      onError={(e) => {
-        if (image.isStaticSvg) {
-          setIsImageFailed(true);
-          return;
-        }
-        const nextSrc = handleImageError(stateKey, src, imageState, setIsImageFailed);
-        if (nextSrc !== null && nextSrc !== stateKey) {
-          e.currentTarget.src = nextSrc;
-        } else if (nextSrc === null) {
-          const retrySrc =
-            transformImageSrc(src, previewingItem, repoBranch).trim() || normalizedSrc;
-          if (retrySrc !== stateKey) {
-            e.currentTarget.src = retrySrc;
-          }
+      className={loaded ? `${className ?? ""} loaded`.trim() : className}
+      onLoad={() => {
+        setLoaded(true);
+        if (current.proxy !== undefined) {
+          GitHub.Proxy.markProxyServiceSucceeded(current.proxy);
         }
       }}
+      onError={advance}
     />
   );
 }

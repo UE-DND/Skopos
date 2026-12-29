@@ -48,10 +48,6 @@ class ProxyHealthManager {
     }
   }
 
-  public getBestProxy(): string {
-    return this.getAvailableProxies()[0] ?? "";
-  }
-
   public getAvailableProxies(): string[] {
     const now = Date.now();
     const recoveryTime = getProxyConfig().recoveryTime;
@@ -73,15 +69,7 @@ class ProxyHealthManager {
   }
 }
 
-export const proxyHealthManager = new ProxyHealthManager();
-
-export function getProxiedUrlSync(url: string): string {
-  if (url === "") {
-    return "";
-  }
-  const best = proxyHealthManager.getBestProxy();
-  return best === "" ? url : ProxyUrlTransformer.applyProxyToUrl(url, best);
-}
+const proxyHealthManager = new ProxyHealthManager();
 
 export function markProxyServiceFailed(proxyUrl: string): void {
   if (proxyUrl !== "") {
@@ -95,12 +83,7 @@ export function markProxyServiceSucceeded(proxyUrl: string): void {
   }
 }
 
-export const getCurrentProxyService = (): string => proxyHealthManager.getBestProxy();
 export const getAvailableProxyServices = (): string[] => proxyHealthManager.getAvailableProxies();
 export const resetFailedProxyServices = (): void => proxyHealthManager.reset();
-export const transformImageUrl = (
-  src: string | undefined,
-  markdownFilePath: string,
-  branch?: string,
-): string | undefined =>
-  ProxyUrlTransformer.transformImageUrl(src, markdownFilePath, getProxiedUrlSync, branch);
+export const getImageSources = (src: string, sourcePath: string, branch: string) =>
+  ProxyUrlTransformer.imageSources(src, sourcePath, branch, getAvailableProxyServices());

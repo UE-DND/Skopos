@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { getDataConfig } from "@/config";
+import { getDataConfig, isStaticDataMode } from "@/config";
 import { useI18n } from "@/contexts/I18nContext";
 import { GitHub } from "@/services/github";
-import { isBundledStaticAssetUrl } from "@/services/github/providers";
+import { buildRepoFileContentApiUrl } from "@/services/github/core/content/serverApiUrls";
 import type { GitHubContent, PreviewState } from "@/types";
 import { getPreviewType } from "@/utils/files/fileHelpers";
 import { formatFileSize } from "@/utils/format/formatters";
@@ -90,9 +90,9 @@ export function useFilePreview(
     return EMPTY_PREVIEW;
   }
   if (type === "image" && downloadUrl) {
-    const imagePreviewUrl = isBundledStaticAssetUrl(downloadUrl)
-      ? downloadUrl
-      : (GitHub.Proxy.transformImageUrl(downloadUrl, item.path, branch) ?? downloadUrl);
+    const imagePreviewUrl = isStaticDataMode()
+      ? (GitHub.Proxy.getImageSources(downloadUrl, item.path, branch)[0]?.url ?? downloadUrl)
+      : buildRepoFileContentApiUrl(item.path, branch);
     return { ...EMPTY_PREVIEW, previewingImageItem: item, imagePreviewUrl };
   }
   if (type === "markdown" || type === "text") {

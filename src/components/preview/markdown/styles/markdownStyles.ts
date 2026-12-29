@@ -146,6 +146,7 @@ export const createMarkdownStyles = (
         whiteSpace: "break-spaces",
       },
       "& img": {
+        height: "auto",
         maxWidth: "100%",
         borderRadius: g3BorderRadius(G3_PRESETS.image),
         my: 0,
@@ -154,9 +155,9 @@ export const createMarkdownStyles = (
         }),
         filter: "brightness(1)",
         "&:not(.loaded)": { opacity: 0.7, filter: "brightness(0.95)", transform: "scale(0.98)" },
-        "&.failed": {
-          filter: "grayscale(0.5) brightness(0.9)",
-          border: `1px dashed ${theme.palette.error.main}`,
+        "@media (prefers-reduced-motion: reduce)": {
+          transition: "none",
+          "&:not(.loaded)": { transform: "none" },
         },
       },
       "& .math": { fontSize: { xs: "1em", sm: "1.08em" }, margin: "0.5em 0" },

@@ -31,9 +31,12 @@ export function useStaticSvgImageUrl(url: string | undefined) {
       try {
         const res = await fetch(svgUrl, { signal: controller.signal });
         if (!res.ok) {
+          void res.body?.cancel().catch(() => {});
           throw new Error(`HTTP ${res.status}`);
         }
-        const src = await readSvgDataUrl(await res.blob());
+        const data = await readSvgDataUrl(await res.blob());
+        const hash = svgUrl.indexOf("#");
+        const src = hash === -1 ? data : data + svgUrl.slice(hash);
         if (!controller.signal.aborted) {
           setResult({ url: svgUrl, src });
         }
