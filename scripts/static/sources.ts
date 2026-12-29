@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
 import { pipeline } from "node:stream/promises";
+import { ByteStreamReader } from "./byteStreamReader.ts";
 import type { ReadableStream as NodeWebReadableStream } from "stream/web";
 import { promisify } from "util";
 import { createGunzip } from "zlib";
@@ -325,13 +326,14 @@ async function listGitTreeBlobs(dir: string, commitSha: string): Promise<GitTree
     maxBuffer: 128 * 1024 * 1024,
   });
 
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   const blobs: GitTreeBlobCandidate[] = [];
   let offset = 0;
 
   while (offset < stdout.length) {
     const nulIdx = stdout.indexOf(0, offset);
     const endIdx = nulIdx === -1 ? stdout.length : nulIdx;
-    const record = stdout.subarray(offset, endIdx).toString("utf8");
+    const record = decoder.decode(stdout.subarray(offset, endIdx));
     offset = endIdx + 1;
 
     if (record.length === 0) {
@@ -396,65 +398,38 @@ async function readGitBlobsBatch(
     });
   });
 
-  const writeStdinPromise = (async () => {
-    for (const candidate of candidates) {
-      const ok = child.stdin.write(`${candidate.sha}\n`);
-      if (!ok) {
-        await new Promise<void>((resolve) => {
-          child.stdin.once("drain", resolve);
-        });
-      }
-    }
-    child.stdin.end();
-  })();
-
-  let buffer: Buffer = Buffer.alloc(0);
-  let candidateIndex = 0;
-  let expectingSize: number | null = null;
-
-  for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
-    buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
-
-    while (candidateIndex < candidates.length) {
-      if (expectingSize === null) {
-        const newlineIdx = buffer.indexOf(10);
-        if (newlineIdx === -1) {
-          break;
-        }
-        const headerLine = buffer.subarray(0, newlineIdx).toString("utf8").trim();
-        buffer = buffer.subarray(newlineIdx + 1);
-
-        const headerParts = headerLine.split(/\s+/u);
-        if (headerParts[1] === "missing") {
-          throw new Error(`Missing Git blob object: ${headerLine}`);
-        }
-        const sizeStr = headerParts[2];
-        if (sizeStr === undefined || !/^\d+$/u.test(sizeStr)) {
-          throw new Error(`Unexpected git cat-file header: ${headerLine}`);
-        }
-        expectingSize = Number.parseInt(sizeStr, 10);
-      }
-
-      if (buffer.length < expectingSize + 1) {
-        break;
-      }
-
-      const content = Buffer.from(buffer.subarray(0, expectingSize));
-      // Consume trailing LF written by git cat-file --batch
-      buffer = buffer.subarray(expectingSize + 1);
-      const currentCandidate = candidates[candidateIndex];
-      candidateIndex += 1;
-      expectingSize = null;
-      await onBlob(currentCandidate, content);
+  function* objectNames() {
+    for (const { sha } of candidates) {
+      yield `${sha}\n`;
     }
   }
 
-  await Promise.all([writeStdinPromise, exitPromise]);
+  async function readOutput(): Promise<void> {
+    const reader = new ByteStreamReader(child.stdout);
+    for (const candidate of candidates) {
+      const expected = `${candidate.sha} blob ${candidate.size}\n`;
+      const header = await reader.readExact(expected.length);
+      if (header.toString("latin1") !== expected) {
+        throw new Error(`Unexpected git cat-file header for ${candidate.path}`);
+      }
+      const content = await reader.readExact(candidate.size);
+      if ((await reader.readExact(1))[0] !== 10) {
+        throw new Error(`Missing git cat-file separator for ${candidate.path}`);
+      }
+      await onBlob(candidate, content);
+    }
+    await reader.finish();
+  }
 
-  if (candidateIndex !== candidates.length) {
-    throw new Error(
-      `git cat-file --batch returned ${candidateIndex.toString()} of ${candidates.length.toString()} blobs`,
-    );
+  const tasks = [pipeline(objectNames(), child.stdin), readOutput(), exitPromise];
+  try {
+    await Promise.all(tasks);
+  } catch (error) {
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.kill();
+    await Promise.allSettled(tasks);
+    throw error;
   }
 }
 
