@@ -22,6 +22,31 @@ export function getFileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+export function resolveRepoRelativePath(sourcePath: string, rawPath: string): string | null {
+  try {
+    const parent = getParentDirectory(sourcePath);
+    const parts = rawPath.startsWith("/") || parent === "" ? [] : parent.split("/");
+    for (const segment of rawPath.split("/")) {
+      const decoded = decodeURIComponent(segment);
+      if (decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) {
+        return null;
+      }
+      if (decoded === "..") {
+        parts.pop();
+      } else if (decoded !== "." && decoded !== "") {
+        parts.push(decoded);
+      }
+    }
+
+    return parts.join("/");
+  } catch (error) {
+    if (error instanceof URIError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 function decodeUrlPart(value: string, fallback = value): string {
   try {
     return decodeURIComponent(value);

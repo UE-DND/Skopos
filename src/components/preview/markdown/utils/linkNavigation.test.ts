@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveDocumentLink } from "./linkNavigation";
+import { rehypeHeadingIds, resolveDocumentLink } from "./linkNavigation";
 
 const route = { path: "docs", preview: "README.md" };
 
@@ -41,4 +41,21 @@ describe("resolveDocumentLink", () => {
       kind: "invalid",
     });
   });
+});
+
+it("reserves explicit numeric headings while numbering repeated Markdown anchors", () => {
+  const headings = ["Title", "Title-1", "Title", "Title", "Title-1"].map((value) => ({
+    type: "element",
+    tagName: "h2",
+    properties: {},
+    children: [{ type: "text", value }],
+  }));
+  rehypeHeadingIds()({ type: "root", children: headings });
+  expect(headings.map(({ properties }) => properties)).toEqual([
+    { id: "skopos-md-title" },
+    { id: "skopos-md-title-1" },
+    { id: "skopos-md-title-2" },
+    { id: "skopos-md-title-3" },
+    { id: "skopos-md-title-1-1" },
+  ]);
 });

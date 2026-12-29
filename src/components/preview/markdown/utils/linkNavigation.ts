@@ -1,4 +1,8 @@
-import { getParentDirectory, type RepoRoute } from "@/utils/routing/urlManager";
+import {
+  getParentDirectory,
+  resolveRepoRelativePath,
+  type RepoRoute,
+} from "@/utils/routing/urlManager";
 
 export type DocumentLink =
   | { kind: "external"; href: string }
@@ -37,21 +41,10 @@ export function resolveDocumentLink(
       };
     }
 
-    const parent = getParentDirectory(sourcePath);
-    const parts = rawPath.startsWith("/") || parent === "" ? [] : parent.split("/");
-    for (const segment of rawPath.split("/")) {
-      const decoded = decodeURIComponent(segment);
-      if (decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) {
-        return { kind: "invalid" };
-      }
-      if (decoded === "..") {
-        parts.pop();
-      } else if (decoded !== "." && decoded !== "") {
-        parts.push(decoded);
-      }
+    const entry = resolveRepoRelativePath(sourcePath, rawPath);
+    if (entry === null) {
+      return { kind: "invalid" };
     }
-
-    const entry = parts.join("/");
     if (entry === "") {
       return { kind: "repo", target: { path: "", ...anchor } };
     }
@@ -59,7 +52,10 @@ export function resolveDocumentLink(
       kind: "repo",
       target: { path: getParentDirectory(entry), entry, ...anchor },
     };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof URIError)) {
+      throw error;
+    }
     return { kind: "invalid" };
   }
 }
@@ -85,7 +81,7 @@ function getHeadingText(node: MarkdownNode): string {
 
 export function rehypeHeadingIds() {
   return (root: MarkdownNode) => {
-    const usedIds = new Set<string>();
+    const suffixes = new Map<string, number>();
     const visit = (node: MarkdownNode) => {
       if (
         node.type === "element" &&
@@ -100,12 +96,13 @@ export function rehypeHeadingIds() {
           .replace(/\s/gu, "-");
         if (slug !== "") {
           let unique = slug;
-          let suffix = 0;
-          while (usedIds.has(unique)) {
+          let suffix = suffixes.get(slug) ?? 0;
+          while (suffixes.has(unique)) {
             suffix += 1;
             unique = `${slug}-${String(suffix)}`;
           }
-          usedIds.add(unique);
+          suffixes.set(slug, suffix);
+          suffixes.set(unique, 0);
           node.properties["id"] = headingId(unique);
         }
       }
