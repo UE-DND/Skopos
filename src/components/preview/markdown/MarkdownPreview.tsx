@@ -17,6 +17,22 @@ import { MarkdownImage } from "./components/MarkdownImage";
 import { MarkdownLink } from "./components/MarkdownLink";
 import { headingId, rehypeHeadingIds } from "./utils/linkNavigation";
 
+// Repository markup should not embed browsing contexts or change page metadata.
+const BLOCKED_ELEMENTS = [
+  "base",
+  "embed",
+  "form",
+  "frame",
+  "frameset",
+  "iframe",
+  "link",
+  "meta",
+  "object",
+  "script",
+  "style",
+  "title",
+];
+
 const KATEX_OPTIONS = {
   throwOnError: false,
   strict: false,
@@ -101,6 +117,7 @@ export default function MarkdownPreview({
           data-dark-theme="dark"
         >
           <ReactMarkdown
+            disallowedElements={BLOCKED_ELEMENTS}
             remarkPlugins={[remarkGfm, remarkAlert, remarkMath]}
             rehypePlugins={[rehypeRaw, rehypeHeadingIds, [rehypeKatex, KATEX_OPTIONS]]}
             components={{
