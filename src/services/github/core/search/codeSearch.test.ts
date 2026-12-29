@@ -126,6 +126,26 @@ describe("searchCodeWithApi", () => {
     expect(result.incomplete).toBe(true);
   });
 
+  it("shows a late literal match without splitting Unicode characters at either edge", async () => {
+    const fragment =
+      "a".repeat(180) + "😀" + "b".repeat(39) + "C++" + "c".repeat(136) + "🌟" + "d".repeat(80);
+    axiosGet.mockResolvedValue({
+      data: {
+        status: "success",
+        data: {
+          items: [
+            {
+              path: "x",
+              textMatches: [{ fragment: "   " }, { fragment: "unrelated" }, { fragment }],
+            },
+          ],
+        },
+      },
+    });
+    const { items } = await searchCodeWithApi({ keyword: "c++", branch: "main" });
+    expect(items[0]?.snippet).toBe("b".repeat(39) + "C++" + "c".repeat(136));
+  });
+
   it("reports upstream incomplete results and the result limit", async () => {
     axiosGet
       .mockResolvedValueOnce({

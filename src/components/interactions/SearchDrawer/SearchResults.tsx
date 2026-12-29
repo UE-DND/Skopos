@@ -12,7 +12,7 @@ import { List as VirtualList, useDynamicRowHeight, type RowComponentProps } from
 import type { RepoSearchItem } from "@/hooks/github/useRepoSearch";
 import { useI18n } from "@/contexts/I18nContext";
 import { SearchResultItem } from "./SearchResultItem";
-import { getHighlightRegex } from "./utils";
+import { getHighlightRegex } from "@/utils/string/searchHighlight";
 
 interface SearchResultRowData {
   items: RepoSearchItem[];
