@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { toSafeBranchKey } from "../src/shared/staticSnapshot.ts";
 import { findDirectoryReadme } from "../src/shared/directoryReadme.ts";
 import {
   CONFIG_DEFAULTS,
@@ -8,13 +9,7 @@ import {
 } from "../src/shared/repoConfig.ts";
 import type { GitHubContent, InitialContentHydrationPayload } from "../src/types/github.ts";
 import { resolveRepoRoot } from "./utils/paths.ts";
-import {
-  collectTokens,
-  encodePathSegments,
-  loadEnvFiles,
-  loadSkoposConfigFile,
-  serializeJson,
-} from "./utils/env.ts";
+import { collectTokens, loadEnvFiles, loadSkoposConfigFile, serializeJson } from "./utils/env.ts";
 
 const rootDir = resolveRepoRoot(import.meta.url);
 const outputDir = path.join(rootDir, "public", "initial-content");
@@ -36,18 +31,23 @@ async function fetchWithTokens(url: string, accept: string): Promise<Response> {
     const token = tokens[attempt] ?? "";
     response = await fetch(url, {
       method: "GET",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Accept: accept,
         "User-Agent": "Skopos",
         ...(token.length > 0 ? { Authorization: `token ${token}` } : {}),
       },
     });
+    if (response.status === 200) {
+      return response;
+    }
+    await response.body?.cancel();
     attempt += 1;
-  } while (attempt < tokens.length && (response.status === 401 || response.status === 403));
-  if (!response.ok) {
-    throw new Error(`Request failed: ${response.status} ${response.statusText}`);
-  }
-  return response;
+  } while (
+    attempt < tokens.length &&
+    (response.status === 401 || response.status === 403 || response.status === 429)
+  );
+  throw new Error(`Request failed: ${response.status} ${response.statusText}`);
 }
 
 function isDirectoryEntry(v: unknown): v is GitHubContent {
@@ -68,9 +68,9 @@ async function writeOutput(payload: InitialContentHydrationPayload | null): Prom
   await fs.promises.mkdir(outputDir, { recursive: true });
 
   const generatedAt = new Date().toISOString();
-  const branches: Record<string, { payloadPath: string }> = {};
+  const branches: Record<string, { payloadPath: string }> = Object.create(null);
   if (payload !== null) {
-    const fileName = `${encodeURIComponent(payload.branch)}.json`;
+    const fileName = `payload-${toSafeBranchKey(payload.branch)}.json`;
     payload.generatedAt = generatedAt;
     branches[payload.branch] = { payloadPath: `/initial-content/${fileName}` };
     await fs.promises.writeFile(path.join(outputDir, fileName), serializeJson(payload), "utf8");
@@ -108,22 +108,41 @@ async function run(): Promise<void> {
     return;
   }
 
-  const { features } = resolvePublicAppConfig({ env: process.env, fileConfig });
+  const { features, data } = resolvePublicAppConfig({ env: process.env, fileConfig });
+  const entries = contents.filter(isDirectoryEntry);
+  if (entries.length !== contents.length) {
+    console.warn("[hydration] Incomplete directory, skipping preload.");
+    await writeOutput(null);
+    return;
+  }
+  for (const item of entries) {
+    if (typeof item.download_url === "string") {
+      item.download_url = item.download_url.replace(/[?#].*$/u, "");
+    }
+  }
   const readmeItem = findDirectoryReadme(
-    contents.filter(isDirectoryEntry),
-    features.homepageFilter.allowedFileTypes,
+    entries,
+    features.homepageFilter.enabled ? features.homepageFilter.allowedFileTypes : [],
   );
   const readmePath = readmeItem?.path ?? "";
   const readmeSha = readmeItem?.sha ?? "";
   let readmeContent: string | null = null;
 
-  if (readmePath.length > 0) {
+  // Fetch the blob listed in the directory even if the branch moves during the build.
+  if (
+    /^[a-f0-9]{40}$/iu.test(readmeSha) &&
+    readmeItem?.size !== undefined &&
+    readmeItem.size <= data.maxTextPreviewBytes
+  ) {
     try {
       const res = await fetchWithTokens(
-        `https://api.github.com/repos/${owner}/${repo}/contents/${encodePathSegments(readmePath)}?ref=${encodeURIComponent(branch)}`,
-        "application/vnd.github.v3.raw",
+        `https://api.github.com/repos/${owner}/${repo}/git/blobs/${readmeSha}`,
+        "application/vnd.github.raw+json",
       );
-      readmeContent = await res.text();
+      const bytes = await res.bytes();
+      if (bytes.length === readmeItem.size) {
+        readmeContent = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      }
     } catch (error) {
       console.warn("[hydration] README fetch failed, skipping.", error);
     }
@@ -134,7 +153,7 @@ async function run(): Promise<void> {
     generatedAt: "",
     branch,
     repo: { owner, name: repo },
-    directories: [{ path: "", contents: contents as GitHubContent[] }],
+    directories: [{ path: "", contents: entries }],
     files:
       readmeContent !== null
         ? [
@@ -153,7 +172,4 @@ async function run(): Promise<void> {
   console.log("[hydration] Initial content generated.");
 }
 
-run().catch((error: unknown) => {
-  console.error("[hydration] Generation failed:", error);
-  process.exit(1);
-});
+await run();
