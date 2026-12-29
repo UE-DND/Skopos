@@ -1,4 +1,5 @@
-import { createHash } from "crypto";
+import { createHash } from "node:crypto";
+import { ByteStreamReader } from "./byteStreamReader.ts";
 
 export interface ParseTarStreamOptions {
   shouldBufferEntry: (info: { path: string; size: number; commitSha: string | null }) => boolean;
@@ -13,64 +14,28 @@ export interface ParseTarStreamOptions {
 
 const TAR_BLOCK_SIZE = 512;
 
-class ByteStreamReader {
-  private readonly iterator: AsyncIterator<Uint8Array>;
-  private buffer: Buffer = Buffer.alloc(0);
-  private eof = false;
+// GitHub exports short metadata records even when files stay unbuffered.
+const MAX_METADATA_SIZE = 1024 * 1024;
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-  constructor(source: AsyncIterable<Uint8Array>) {
-    this.iterator = source[Symbol.asyncIterator]();
+function verifyHeader(block: Buffer): void {
+  const expected = parseTarNumber(block, 148, 156);
+  let sum = 0;
+  let signed = 0;
+  for (let index = 0; index < block.length; index++) {
+    const byte = index >= 148 && index < 156 ? 32 : block[index];
+    sum += byte;
+    signed += byte < 128 ? byte : byte - 256;
   }
-
-  private async fill(minBytes: number): Promise<boolean> {
-    while (this.buffer.length < minBytes && !this.eof) {
-      const next = await this.iterator.next();
-      if (next.done === true) {
-        this.eof = true;
-        break;
-      }
-      const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
-      if (chunk.length > 0) {
-        this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
-      }
-    }
-    return this.buffer.length >= minBytes;
-  }
-
-  async readExact(length: number): Promise<Buffer | null> {
-    if (length === 0) {
-      return Buffer.alloc(0);
-    }
-    if (!(await this.fill(length))) {
-      return null;
-    }
-    const slice = this.buffer.subarray(0, length);
-    this.buffer = this.buffer.subarray(length);
-    return slice;
-  }
-
-  async streamBytes(length: number, onChunk: (chunk: Buffer) => void): Promise<void> {
-    let remaining = length;
-    while (remaining > 0) {
-      if (this.buffer.length === 0 && !(await this.fill(1))) {
-        throw new Error("Unexpected EOF while reading tar entry payload");
-      }
-      const take = Math.min(remaining, this.buffer.length);
-      onChunk(this.buffer.subarray(0, take));
-      this.buffer = this.buffer.subarray(take);
-      remaining -= take;
-    }
-  }
-
-  skipBytes(length: number): Promise<void> {
-    return this.streamBytes(length, () => {});
+  if (expected !== sum && expected !== signed) {
+    throw new Error("Invalid tar header checksum");
   }
 }
 
 function readTarString(block: Buffer, start: number, end: number): string {
   const slice = block.subarray(start, end);
   const zeroIdx = slice.indexOf(0);
-  return (zeroIdx === -1 ? slice : slice.subarray(0, zeroIdx)).toString("utf8");
+  return decoder.decode(zeroIdx === -1 ? slice : slice.subarray(0, zeroIdx));
 }
 
 function parseTarNumber(block: Buffer, start: number, end: number): number {
@@ -101,11 +66,12 @@ function parseTarNumber(block: Buffer, start: number, end: number): number {
 }
 
 function parsePaxRecords(payload: Buffer): Record<string, string> {
-  const records: Record<string, string> = {};
+  const records: Record<string, string> = Object.create(null);
   let offset = 0;
   while (offset < payload.length) {
     const spaceIdx = payload.indexOf(32, offset);
-    const size = spaceIdx === -1 ? NaN : Number(payload.toString("ascii", offset, spaceIdx));
+    const length = spaceIdx === -1 ? "" : payload.toString("latin1", offset, spaceIdx);
+    const size = /^\d+$/u.test(length) ? Number(length) : NaN;
     const end = offset + size;
     if (
       !Number.isSafeInteger(size) ||
@@ -115,11 +81,12 @@ function parsePaxRecords(payload: Buffer): Record<string, string> {
     ) {
       throw new Error("Invalid PAX metadata record");
     }
-    const line = payload.toString("utf8", spaceIdx + 1, end - 1);
+    const line = decoder.decode(payload.subarray(spaceIdx + 1, end - 1));
     const eqIdx = line.indexOf("=");
-    if (eqIdx > 0) {
-      records[line.slice(0, eqIdx)] = line.slice(eqIdx + 1);
+    if (eqIdx <= 0) {
+      throw new Error("Invalid PAX metadata key");
     }
+    records[line.slice(0, eqIdx)] = line.slice(eqIdx + 1);
     offset = end;
   }
   return records;
@@ -137,20 +104,20 @@ export async function parseTarStream(
 
   while (true) {
     const header = await reader.readExact(TAR_BLOCK_SIZE);
-    if (header === null) {
-      throw new Error("Unexpected EOF before tar end marker");
-    }
     if (header.every((b) => b === 0)) {
+      const second = await reader.readExact(TAR_BLOCK_SIZE);
+      if (second.some((byte) => byte !== 0) || nextPaxAttrs !== null || nextGnuLongName !== null) {
+        throw new Error("Invalid tar end marker");
+      }
+      await reader.finish(true);
       break;
     }
 
-    const headerName = readTarString(header, 0, 100);
-    const headerPrefix = readTarString(header, 345, 500);
-    const rawPath = headerPrefix.length > 0 ? `${headerPrefix}/${headerName}` : headerName;
+    verifyHeader(header);
     const typeFlag = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
-
+    const metadata = typeFlag === "g" || typeFlag === "x" || typeFlag === "L" || typeFlag === "K";
     let entrySize = parseTarNumber(header, 124, 136);
-    const paxSizeRaw = nextPaxAttrs?.["size"];
+    const paxSizeRaw = metadata ? undefined : nextPaxAttrs?.["size"];
     if (paxSizeRaw !== undefined) {
       if (!/^\d+$/u.test(paxSizeRaw) || !Number.isSafeInteger(Number.parseInt(paxSizeRaw, 10))) {
         throw new Error(`Invalid PAX entry size: ${paxSizeRaw}`);
@@ -159,14 +126,12 @@ export async function parseTarStream(
     }
     const padding = (TAR_BLOCK_SIZE - (entrySize % TAR_BLOCK_SIZE)) % TAR_BLOCK_SIZE;
 
-    if (typeFlag === "g" || typeFlag === "x" || typeFlag === "L") {
+    if (metadata) {
+      if (entrySize > MAX_METADATA_SIZE) {
+        throw new Error("Tar metadata exceeds 1 MiB");
+      }
       const payload = await reader.readExact(entrySize);
-      if (payload === null) {
-        throw new Error("Unexpected EOF while reading tar metadata");
-      }
-      if (padding > 0) {
-        await reader.skipBytes(padding);
-      }
+      await reader.readExact(padding);
       if (typeFlag === "g") {
         const comment = parsePaxRecords(payload)["comment"]?.trim();
         if (comment !== undefined && /^[0-9a-f]{40}$/iu.test(comment)) {
@@ -174,21 +139,27 @@ export async function parseTarStream(
         }
       } else if (typeFlag === "x") {
         nextPaxAttrs = { ...(nextPaxAttrs ?? {}), ...parsePaxRecords(payload) };
-      } else {
-        nextGnuLongName = payload.toString("utf8").replace(/\0+$/u, "");
+      } else if (typeFlag === "L") {
+        nextGnuLongName = decoder.decode(payload).replace(/\0+$/u, "");
       }
       continue;
     }
 
-    const entryPath = nextPaxAttrs?.["path"] ?? nextGnuLongName ?? rawPath;
+    let entryPath = nextPaxAttrs?.["path"] ?? nextGnuLongName;
     nextPaxAttrs = null;
     nextGnuLongName = null;
 
-    if (typeFlag !== "0") {
-      if (entrySize + padding > 0) {
-        await reader.skipBytes(entrySize + padding);
-      }
+    if (typeFlag !== "0" && typeFlag !== "7") {
+      await reader.streamBytes(entrySize, () => {});
+      await reader.readExact(padding);
       continue;
+    }
+    if (entryPath === null) {
+      // GNU headers use the ustar prefix area for timestamps and sparse metadata.
+      const prefix =
+        header.toString("latin1", 257, 263) === "ustar\0" ? readTarString(header, 345, 500) : "";
+      const name = readTarString(header, 0, 100);
+      entryPath = prefix === "" ? name : `${prefix}/${name}`;
     }
 
     const shouldBuffer = options.shouldBufferEntry({
@@ -197,24 +168,19 @@ export async function parseTarStream(
       commitSha: globalCommitSha,
     });
     const shaHash = createHash("sha1").update(`blob ${entrySize}\0`);
-    const chunks: Buffer[] = [];
-    if (entrySize > 0) {
-      await reader.streamBytes(entrySize, (chunk) => {
-        shaHash.update(chunk);
-        if (shouldBuffer) {
-          chunks.push(chunk);
-        }
-      });
+    const bytes = shouldBuffer ? await reader.readExact(entrySize) : null;
+    if (bytes === null) {
+      await reader.streamBytes(entrySize, (chunk) => shaHash.update(chunk));
+    } else {
+      shaHash.update(bytes);
     }
-    if (padding > 0) {
-      await reader.skipBytes(padding);
-    }
+    await reader.readExact(padding);
 
     await options.onEntry({
       path: entryPath,
       size: entrySize,
       sha: shaHash.digest("hex"),
-      bytes: shouldBuffer ? Buffer.concat(chunks, entrySize) : null,
+      bytes,
       commitSha: globalCommitSha,
     });
   }

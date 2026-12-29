@@ -98,7 +98,7 @@ export default defineConfig(({ command, mode }) => {
     },
     test: {
       expect: { requireAssertions: true },
-      include: ["src/**/*.test.ts", "api/**/*.test.ts"],
+      include: ["src/**/*.test.ts", "api/**/*.test.ts", "scripts/static/**/*.test.ts"],
       environment: "node",
     },
     staged: { "*": "vp check --fix" },

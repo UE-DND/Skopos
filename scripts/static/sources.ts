@@ -2,7 +2,7 @@ import { execFile, spawn } from "child_process";
 import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
-import { Readable } from "stream";
+import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "stream/web";
 import { promisify } from "util";
 import { createGunzip } from "zlib";
@@ -562,15 +562,15 @@ async function fetchGitHubSource(url: string, tokens: readonly string[]): Promis
       headers["Authorization"] = `token ${token}`;
     }
     response = await fetch(url, { headers });
-    if (response.ok || ![401, 403, 404, 429].includes(response.status)) {
-      break;
+    if (response.ok) {
+      return response;
     }
     await response.body?.cancel();
+    if (![401, 403, 404, 429].includes(response.status)) {
+      break;
+    }
   }
-  if (response === undefined || !response.ok) {
-    throw new Error(`Unable to fetch ${url}: HTTP ${response?.status ?? "unknown"}`);
-  }
-  return response;
+  throw new Error(`Unable to fetch ${url}: HTTP ${response?.status ?? "unknown"}`);
 }
 
 export async function readRemoteDefaultBranch(
@@ -600,39 +600,33 @@ export async function readRemoteTarballBranch(
 
   const excluded = createStaticPathExcluder(options.excludePatterns);
   const entries: StaticTreeEntry[] = [];
-  const nodeStream = Readable.fromWeb(
+  const { commitSha } = await pipeline(
     response.body as unknown as NodeWebReadableStream<Uint8Array>,
-  );
-  const gunzipStream = createGunzip();
-  nodeStream.on("error", (error) => gunzipStream.destroy(error));
-  nodeStream.pipe(gunzipStream);
-  try {
-    const { commitSha } = await parseTarStream(gunzipStream, {
-      shouldBufferEntry: ({ path, size }) => {
-        const relPath = stripTarTopDirectory(path);
-        return (
-          !excluded(relPath) &&
-          (size <= LFS_MAX_POINTER_BYTES || !shouldUseRemote(relPath, size, options))
-        );
-      },
-      onEntry: async (entry) => {
-        const relPath = stripTarTopDirectory(entry.path);
-        if (excluded(relPath)) {
-          return;
-        }
+    createGunzip(),
+    async (stream) =>
+      parseTarStream(stream, {
+        shouldBufferEntry: ({ path, size }) => {
+          const relPath = stripTarTopDirectory(path);
+          return (
+            !excluded(relPath) &&
+            (size <= LFS_MAX_POINTER_BYTES || !shouldUseRemote(relPath, size, options))
+          );
+        },
+        onEntry: async (entry) => {
+          const relPath = stripTarTopDirectory(entry.path);
+          if (excluded(relPath)) {
+            return;
+          }
 
-        const remoteRef = resolveRemoteRef(
-          options.branch,
-          entry.commitSha ?? undefined,
-          options.remoteRefStrategy,
-        );
-        const file = { path: relPath, sha: entry.sha, size: entry.size };
-        entries.push(await buildFileEntry(options, file, entry.bytes, remoteRef));
-      },
-    });
-    return summarizeBranch("remote-tarball", entries, commitSha ?? undefined);
-  } finally {
-    nodeStream.destroy();
-    gunzipStream.destroy();
-  }
+          const remoteRef = resolveRemoteRef(
+            options.branch,
+            entry.commitSha ?? undefined,
+            options.remoteRefStrategy,
+          );
+          const file = { path: relPath, sha: entry.sha, size: entry.size };
+          entries.push(await buildFileEntry(options, file, entry.bytes, remoteRef));
+        },
+      }),
+  );
+  return summarizeBranch("remote-tarball", entries, commitSha ?? undefined);
 }
