@@ -49,7 +49,28 @@ it("loads the configured branch and normalizes off-site submodules like live lis
   });
 });
 
+const file = { path: "x", content: "example", sha: "abc" };
+const item = {
+  name: "x",
+  path: "x",
+  sha: "abc",
+  url: "",
+  html_url: null,
+  git_url: null,
+  download_url: null,
+  type: "file",
+};
 it.each([
+  { directories: [{ path: "docs", contents: [item] }] },
+  {
+    directories: [
+      { path: "docs", contents: [] },
+      { path: "/docs/", contents: [] },
+    ],
+  },
+  { directories: [{ path: "", contents: [item] }], files: [{ ...file, sha: "changed" }] },
+  { files: [file, { ...file, path: "/x" }] },
+  { files: [{ ...file, path: "../x" }] },
   { generatedAt: "2025-12-31" },
   { repo: { owner: "octo", name: "other" } },
   { branch: "Main" },
@@ -74,4 +95,24 @@ it("never requests a payload outside the preloaded files directory", async () =>
     });
   });
   await expect(loadInitialContentPayload()).resolves.toBeNull();
+});
+
+it("ignores partial manifests even when the JSON is parseable", async () => {
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.endsWith("manifest.json")
+      ? Response.json(manifest, { status: 206 })
+      : Response.json(payload),
+  );
+  await expect(loadInitialContentPayload()).resolves.toBeNull();
+});
+
+it("preserves cancellation if the transport reports a network failure", async () => {
+  const controller = new AbortController();
+  vi.stubGlobal("fetch", async () => {
+    controller.abort();
+    throw new TypeError("offline");
+  });
+  await expect(loadInitialContentPayload(controller.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
 });

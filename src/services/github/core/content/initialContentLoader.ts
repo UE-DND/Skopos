@@ -6,6 +6,7 @@ import { isAbortError, throwIfAborted } from "@/utils/network/abort";
 import { assertGitHubContentsPayload } from "@/utils/network/apiResponseGuards";
 import { buildAbsoluteAppUrl } from "@/utils/routing/basePath";
 import { safeValidateGitHubContentsResponse } from "../../schemas/apiSchemas";
+import { isRepoPath, normalizeDirectoryPath, normalizeFilePath } from "./pathUtils";
 
 const header = {
   version: z.literal(1),
@@ -41,8 +42,9 @@ async function fetchInitialJson(path: string, signal?: AbortSignal): Promise<unk
       method: "GET",
       signal: signal ?? null,
     });
-    if (!response.ok) {
+    if (response.status !== 200) {
       void response.body?.cancel().catch(() => {});
+      throwIfAborted(signal);
       logger.debug(`[InitialContent] Skipping ${path}: HTTP ${response.status}`);
       return null;
     }
@@ -50,6 +52,7 @@ async function fetchInitialJson(path: string, signal?: AbortSignal): Promise<unk
     throwIfAborted(signal);
     return data;
   } catch (error) {
+    throwIfAborted(signal);
     if (isAbortError(error)) {
       throw error;
     }
@@ -92,13 +95,39 @@ export async function loadInitialContentPayload(
   }
 
   const directories: InitialContentHydrationPayload["directories"] = [];
+  const paths = new Set<string>();
+  const listedFiles = new Map<string, string>();
   for (const { path, contents } of payload.directories) {
+    const key = normalizeDirectoryPath(path);
+    if ((key !== "/" && !isRepoPath(key)) || paths.has(key) || listedFiles.has(key)) {
+      return null;
+    }
+    paths.add(key);
     assertGitHubContentsPayload(contents);
     const result = safeValidateGitHubContentsResponse(contents, path);
     if (!result.success) {
       return null;
     }
+    for (const item of result.data) {
+      if (item.type === "file") {
+        if (paths.has(item.path)) {
+          return null;
+        }
+        listedFiles.set(item.path, item.sha);
+      }
+    }
     directories.push({ path, contents: result.data });
+  }
+  for (const file of payload.files) {
+    const key = normalizeFilePath(file.path);
+    if (!isRepoPath(key) || paths.has(key)) {
+      return null;
+    }
+    const parent = key.substring(0, key.lastIndexOf("/")) || "/";
+    if (paths.has(parent) && (!listedFiles.has(key) || listedFiles.get(key) !== file.sha)) {
+      return null;
+    }
+    paths.add(key);
   }
   return { ...payload, directories };
 }
