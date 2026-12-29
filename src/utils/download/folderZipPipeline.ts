@@ -1,6 +1,7 @@
 import { saveAs } from "file-saver";
 import { Zip, ZipDeflate, type DeflateOptions } from "fflate";
 import { LFS_MAX_POINTER_BYTES, parseGitLfsPointer } from "@/shared/staticSnapshot";
+import { readFileChunks } from "@/utils/network/fileChunks";
 import { isAbortError, throwIfAborted } from "@/utils/network/abort";
 
 const ZIP_MIME_TYPE = "application/zip";
@@ -186,6 +187,16 @@ const appendFileToZip = async (
 ): Promise<void> => {
   throwIfAborted(signal, "Download aborted");
 
+  const response = await fetchImpl(file.url, { signal }, file);
+  if (response.status !== 200 || signal.aborted) {
+    void response.body?.cancel().catch(() => {});
+    throwIfAborted(signal);
+    throw new Error(`下载失败: ${response.status} ${response.statusText}`);
+  }
+  if (response.body === null) {
+    throw new Error("当前浏览器不支持流式读取下载内容");
+  }
+
   const { gitBlobSha: expectedSha, size: expectedSize } = file;
   let normalizedExpectedSha: string | null = null;
   let verificationContent: Uint8Array<ArrayBuffer> | null = null;
@@ -200,79 +211,50 @@ const appendFileToZip = async (
     verificationContent.set(header);
   }
 
-  const response = await fetchImpl(file.url, { signal }, file);
-  if (!response.ok) {
-    throw new Error(`下载失败: ${response.status} ${response.statusText}`);
-  }
-  if (response.body === null) {
-    throw new Error("当前浏览器不支持流式读取下载内容");
-  }
-
   const zipEntry = new ZipDeflate(file.path, { level: compressionLevel });
   zip.add(zipEntry);
 
-  const reader = response.body.getReader();
   const pointerBytes = new Uint8Array(LFS_MAX_POINTER_BYTES);
   let byteCount = 0;
 
-  try {
-    while (true) {
-      throwIfAborted(signal, "Download aborted");
-      const { done, value } = await reader.read();
-
-      if (done) {
-        throwIfAborted(signal, "Download aborted");
-        if (
-          byteCount <= pointerBytes.length &&
-          parseGitLfsPointer(pointerBytes.subarray(0, byteCount)) !== null
-        ) {
-          throw new FolderZipLfsPointerError("Git LFS pointer returned instead of file");
-        }
-        if (expectedSize !== undefined && byteCount !== expectedSize) {
-          throw new Error("Downloaded file size does not match the repository entry");
-        }
-        if (verificationContent !== null) {
-          const digest = await crypto.subtle.digest("SHA-1", verificationContent);
-          const hash = Array.from(new Uint8Array(digest), (b) =>
-            b.toString(16).padStart(2, "0"),
-          ).join("");
-          if (hash !== normalizedExpectedSha) {
-            throw new Error("Downloaded file does not match the static snapshot");
-          }
-          throwIfAborted(signal, "Download aborted");
-        }
-        zipEntry.push(new Uint8Array(0), true);
-        await flushWriter();
-        return;
-      }
-
-      if (value.length > 0) {
-        const nextByteCount = byteCount + value.byteLength;
-        if (nextByteCount >= ZIP_MAX_BYTES) {
-          throw new FolderZipSizeLimitError("ZIP entry size limit exceeded");
-        }
-        if (expectedSize !== undefined && nextByteCount > expectedSize) {
-          throw new Error("Downloaded file size does not match the repository entry");
-        }
-        verificationContent?.set(value, headerLength + byteCount);
-        if (nextByteCount <= pointerBytes.length) {
-          pointerBytes.set(value, byteCount);
-        }
-        byteCount = nextByteCount;
-        zipEntry.push(value, false);
-        await flushWriter();
-      }
+  for await (const value of readFileChunks(response.body, signal)) {
+    const nextByteCount = byteCount + value.byteLength;
+    if (nextByteCount >= ZIP_MAX_BYTES) {
+      throw new FolderZipSizeLimitError("ZIP entry size limit exceeded");
     }
-  } catch (error) {
-    try {
-      await reader.cancel(error);
-    } catch {
-      // Ignore reader cancellation failures during cleanup.
+    if (expectedSize !== undefined && nextByteCount > expectedSize) {
+      throw new Error("Downloaded file size does not match the repository entry");
     }
-    throw error;
-  } finally {
-    reader.releaseLock();
+    verificationContent?.set(value, headerLength + byteCount);
+    if (nextByteCount <= pointerBytes.length) {
+      pointerBytes.set(value, byteCount);
+    }
+    byteCount = nextByteCount;
+    zipEntry.push(value, false);
+    await flushWriter();
   }
+
+  if (
+    byteCount <= pointerBytes.length &&
+    parseGitLfsPointer(pointerBytes.subarray(0, byteCount)) !== null
+  ) {
+    throw new FolderZipLfsPointerError("Git LFS pointer returned instead of file");
+  }
+  if (expectedSize !== undefined && byteCount !== expectedSize) {
+    throw new Error("Downloaded file size does not match the repository entry");
+  }
+  if (verificationContent !== null) {
+    const digest = await crypto.subtle.digest("SHA-1", verificationContent);
+    const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
+    if (hash !== normalizedExpectedSha) {
+      throw new Error("Downloaded file does not match the static snapshot");
+    }
+    throwIfAborted(signal, "Download aborted");
+  }
+  zipEntry.push(new Uint8Array(0), true);
+  await flushWriter();
 };
 
 export const downloadFolderAsZip = async ({
@@ -325,6 +307,7 @@ export const downloadFolderAsZip = async ({
       throwIfAborted(signal, "Download aborted");
       try {
         await appendFileToZip(zip, flushWriter, file, fetchImpl, signal, compressionLevel);
+        throwIfAborted(signal);
         processedCount += 1;
         onFileComplete?.(processedCount, files.length);
       } catch (error) {
@@ -338,11 +321,13 @@ export const downloadFolderAsZip = async ({
       }
     }
 
+    throwIfAborted(signal);
     zip.end();
     await flushWriter();
     if (zipCallbackError !== null) {
       throw zipCallbackError;
     }
+    throwIfAborted(signal);
     await beforeSave?.();
     throwIfAborted(signal, "Download aborted");
     await sink.close();

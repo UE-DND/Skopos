@@ -169,7 +169,7 @@ describe("downloadFolderAsZip", () => {
     const fetchImpl = vi.fn(async (url: string) =>
       url.endsWith("kept.txt")
         ? createStreamResponse(["kept"])
-        : ({ ok: true, body: { getReader: () => reader } } as unknown as Response),
+        : ({ ok: true, status: 200, body: { getReader: () => reader } } as unknown as Response),
     );
 
     await expect(
@@ -442,6 +442,77 @@ describe("archive inventory", () => {
         },
       }),
     ).rejects.toBeInstanceOf(FolderZipFileError);
+    expect(events).toEqual(["abort"]);
+  });
+});
+
+describe("ZIP response lifecycle", () => {
+  it.each([206, 404])("discards an HTTP %i body without committing an archive", async (status) => {
+    const response = new Response("not a full file", { status });
+    const saved: Blob[] = [];
+    await expect(
+      downloadFolderAsZip({
+        archiveName: "archive.zip",
+        files: [{ path: "a", url: "a" }],
+        signal: new AbortController().signal,
+        fetchImpl: async () => response,
+        showSaveFilePickerImpl: null,
+        saveAsImpl: (blob) => saved.push(blob),
+      }),
+    ).rejects.toMatchObject({ path: "a" });
+    expect(response.bodyUsed).toBe(true);
+    expect(saved).toEqual([]);
+  });
+
+  it("interrupts a blocked read even when the transport ignores cancellation", async () => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          started.resolve();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const result = downloadFolderAsZip({
+      archiveName: "archive.zip",
+      files: [{ path: "a", url: "a" }],
+      signal: controller.signal,
+      fetchImpl: async () => new Response(stream),
+      showSaveFilePickerImpl: null,
+    });
+    await started.promise;
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+    expect(stream.locked).toBe(false);
+    await expect(stream.getReader().read()).resolves.toMatchObject({ done: true });
+  });
+
+  it("does not announce saving after cancellation during the final write", async () => {
+    const controller = new AbortController();
+    const events: string[] = [];
+    await expect(
+      downloadFolderAsZip({
+        archiveName: "empty.zip",
+        files: [],
+        signal: controller.signal,
+        outputSink: {
+          async write() {
+            controller.abort();
+          },
+          async close() {
+            events.push("close");
+          },
+          async abort() {
+            events.push("abort");
+          },
+        },
+        beforeSave: () => {
+          events.push("save");
+        },
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
     expect(events).toEqual(["abort"]);
   });
 });
