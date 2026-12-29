@@ -142,6 +142,8 @@
       }
     },
     "markdown": {
+      "codeBlock": "代码块",
+      "languageBlock": "@@language@@ 代码块",
       "imageUnavailable": "无法加载图片",
       "namedImageUnavailable": "无法加载图片“@@name@@”",
       "retryImage": "重试",

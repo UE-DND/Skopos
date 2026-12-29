@@ -142,6 +142,8 @@
       }
     },
     "markdown": {
+      "codeBlock": "コードブロック",
+      "languageBlock": "@@language@@ のコードブロック",
       "imageUnavailable": "画像を読み込めません",
       "namedImageUnavailable": "画像「@@name@@」を読み込めません",
       "retryImage": "再試行",

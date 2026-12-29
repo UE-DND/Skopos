@@ -151,6 +151,8 @@
       }
     },
     "markdown": {
+      "codeBlock": "Code block",
+      "languageBlock": "@@language@@ code block",
       "imageUnavailable": "Unable to load image",
       "namedImageUnavailable": "Unable to load “@@name@@”",
       "retryImage": "Retry",

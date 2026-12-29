@@ -1,11 +1,12 @@
 import {
   useRef,
-  type ClassAttributes,
+  isValidElement,
   type HTMLAttributes,
   type ReactNode,
   type TableHTMLAttributes,
 } from "react";
-import { Box, IconButton, Tooltip, useMediaQuery, useTheme } from "@mui/material";
+import type { ExtraProps } from "react-markdown";
+import { Box, IconButton, Tooltip, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
@@ -14,14 +15,12 @@ import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 
 function CopyableBlock({
   className,
-  topOffset,
   buttonTitle,
   ariaLabel,
   getText,
   children,
 }: {
   className?: string;
-  topOffset: number;
   buttonTitle: string;
   ariaLabel: string;
   getText: () => string | null;
@@ -30,19 +29,16 @@ function CopyableBlock({
   const theme = useTheme();
   const { t } = useI18n();
   const { copied, copy } = useCopyToClipboard();
-  const isDesktop = useMediaQuery(theme.breakpoints.up("sm"));
-  const isLight = theme.palette.mode === "light";
 
   return (
     <Box
       className={className}
       sx={{
-        position: "relative",
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr) 44px",
+        gap: 0.5,
+        alignItems: "start",
         width: "100%",
-        "&:hover .md-copy-btn, &:focus-within .md-copy-btn": {
-          opacity: 1,
-          pointerEvents: "auto",
-        },
       }}
     >
       {children}
@@ -51,14 +47,10 @@ function CopyableBlock({
         placement="left"
         enterDelay={200}
         leaveDelay={150}
-        disableHoverListener={!isDesktop}
-        disableFocusListener={!isDesktop}
-        disableTouchListener={!isDesktop}
       >
         <IconButton
-          className="md-copy-btn"
           size="small"
-          aria-label={ariaLabel}
+          aria-label={copied ? t("ui.markdown.copy.copied") : ariaLabel}
           onClick={() => {
             const text = getText();
             if (text !== null) {
@@ -66,38 +58,17 @@ function CopyableBlock({
             }
           }}
           sx={{
-            position: "absolute",
-            top: theme.spacing(topOffset),
-            right: theme.spacing(1),
-            width: 28,
-            height: 28,
-            borderRadius: 10,
-            bgcolor: alpha(theme.palette.background.paper, isLight ? 0.92 : 0.4),
+            width: 44,
+            height: 44,
             color: copied ? theme.palette.success.main : theme.palette.text.secondary,
-            border: `1px solid ${alpha(theme.palette.divider, 0.6)}`,
-            boxShadow: theme.shadows[1],
-            backdropFilter: "blur(6px)",
-            transition: theme.transitions.create(
-              ["background-color", "color", "box-shadow", "opacity"],
-              {
-                duration: theme.transitions.duration.shortest,
-              },
-            ),
-            opacity: { xs: 1, sm: 0 },
-            pointerEvents: { xs: "auto", sm: "none" },
-            "&:hover": {
-              bgcolor: alpha(theme.palette.background.paper, isLight ? 1 : 0.55),
-              color: copied ? theme.palette.success.dark : theme.palette.text.primary,
-              boxShadow: theme.shadows[2],
-            },
-            "&:active": { boxShadow: theme.shadows[3] },
-            zIndex: 2,
+            "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.08) },
+            "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main" },
           }}
         >
           {copied ? (
-            <CheckRoundedIcon sx={{ fontSize: 16 }} />
+            <CheckRoundedIcon sx={{ fontSize: 20 }} />
           ) : (
-            <ContentCopyRoundedIcon sx={{ fontSize: 16 }} />
+            <ContentCopyRoundedIcon sx={{ fontSize: 20 }} />
           )}
         </IconButton>
       </Tooltip>
@@ -106,52 +77,51 @@ function CopyableBlock({
 }
 
 export function MarkdownCodeBlock({
-  className,
-  language,
-  content,
-  codeProps,
-}: {
-  className?: string | undefined;
-  language?: string | undefined;
-  content: string;
-  codeProps?: (HTMLAttributes<HTMLElement> & ClassAttributes<HTMLElement>) | undefined;
-}) {
+  node: _node,
+  children,
+  ...props
+}: HTMLAttributes<HTMLPreElement> & ExtraProps) {
   const { t } = useI18n();
-  const { children: _children, ...codeAttributes } = (codeProps ?? {}) as Record<string, unknown>;
-
+  const preRef = useRef<HTMLPreElement>(null);
+  if (!isValidElement<HTMLAttributes<HTMLElement>>(children) || children.type !== "code") {
+    return <pre {...props}>{children}</pre>;
+  }
+  const language = /(?:^|\s)language-(\S+)/u.exec(children.props.className ?? "")?.[1];
   return (
     <CopyableBlock
-      topOffset={0}
       buttonTitle={t("ui.markdown.copy.button")}
       ariaLabel={t("ui.markdown.copy.aria")}
-      getText={() => content}
+      getText={() => preRef.current?.textContent.replace(/\n$/u, "") ?? null}
     >
       <pre
-        className={className}
+        {...props}
+        ref={preRef}
         role="region"
-        aria-label={language !== undefined ? `${language} code block` : "Code block"}
+        aria-label={
+          language === undefined
+            ? t("ui.markdown.codeBlock")
+            : t("ui.markdown.languageBlock", { language })
+        }
         data-language={language}
       >
-        <code className={className} {...(codeAttributes as HTMLAttributes<HTMLElement>)}>
-          {content}
-        </code>
+        {children}
       </pre>
     </CopyableBlock>
   );
 }
 
 export function MarkdownTable({
+  node: _node,
   children,
   className,
   ...props
-}: TableHTMLAttributes<HTMLTableElement> & ClassAttributes<HTMLTableElement>) {
+}: TableHTMLAttributes<HTMLTableElement> & ExtraProps) {
   const { t } = useI18n();
   const tableRef = useRef<HTMLTableElement>(null);
 
   return (
     <CopyableBlock
       className="markdown-table-wrap"
-      topOffset={0.5}
       buttonTitle={t("ui.markdown.copy.tableButton")}
       ariaLabel={t("ui.markdown.copy.tableAria")}
       getText={() => {

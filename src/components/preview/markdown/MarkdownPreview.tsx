@@ -1,11 +1,4 @@
-import React, {
-  useEffect,
-  useRef,
-  useState,
-  type ClassAttributes,
-  type HTMLAttributes,
-  type PropsWithChildren,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -39,46 +32,6 @@ const KATEX_OPTIONS = {
   },
   colorIsTextColor: true,
 } as const;
-
-type MarkdownCodeProps = PropsWithChildren<
-  ClassAttributes<HTMLElement> &
-    HTMLAttributes<HTMLElement> & { inline?: boolean; className?: string | undefined }
->;
-
-function MarkdownCode({ inline = false, className, children, ...rest }: MarkdownCodeProps) {
-  const normalizedClassName = className ?? "";
-  const language = /language-(\w+)/.exec(normalizedClassName)?.[1]?.toLowerCase();
-  const isLatexBlock =
-    !inline && language !== undefined && ["math", "latex", "tex"].includes(language);
-  const content = React.Children.toArray(children)
-    .map((c) => (typeof c === "string" ? c : ""))
-    .join("")
-    .replace(/\n$/, "");
-  const codeClassName = normalizedClassName || undefined;
-
-  if (isLatexBlock) {
-    return (
-      <div className="math math-display" style={{ overflowX: "auto", padding: "0.5em 0" }}>
-        {content}
-      </div>
-    );
-  }
-  if (!inline && (language !== undefined || content.includes("\n"))) {
-    return (
-      <MarkdownCodeBlock
-        className={codeClassName}
-        language={language}
-        content={content}
-        codeProps={rest}
-      />
-    );
-  }
-  return (
-    <code className={codeClassName} {...rest}>
-      {children}
-    </code>
-  );
-}
 
 export default function MarkdownPreview({
   readmeContent,
@@ -169,7 +122,7 @@ export default function MarkdownPreview({
                     repoBranch={repoBranch}
                   />
                 ),
-              code: MarkdownCode,
+              pre: MarkdownCodeBlock,
               table: MarkdownTable,
             }}
           >
