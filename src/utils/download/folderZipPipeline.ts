@@ -134,6 +134,48 @@ export const prepareZipOutputSink = async ({
   return createNativeFileSink(await handle.createWritable());
 };
 
+// Check the whole inventory before downloading even the first entry.
+function validateArchive(files: FolderDownloadEntry[]): void {
+  if (files.length >= ZIP_MAX_ENTRIES) {
+    throw new FolderZipSizeLimitError("ZIP entry count limit exceeded");
+  }
+  const paths = new Set<string>();
+  const encoder = new TextEncoder();
+  for (const { path, size, gitBlobSha } of files) {
+    if (
+      paths.has(path) ||
+      !path.isWellFormed() ||
+      path.split("/").some((s) => s === "" || s === "." || s === "..") ||
+      /[\\\0]/u.test(path) ||
+      /^[a-z]:/iu.test(path)
+    ) {
+      throw new FolderZipFileError(path, new Error("Invalid or duplicate ZIP path"));
+    }
+    paths.add(path);
+    if (encoder.encode(path).length > 0xffff || (size !== undefined && size >= ZIP_MAX_BYTES)) {
+      throw new FolderZipFileError(path, new FolderZipSizeLimitError("ZIP entry limit exceeded"));
+    }
+    if (size !== undefined && (!Number.isSafeInteger(size) || size < 0)) {
+      throw new FolderZipFileError(path, new Error("Invalid ZIP entry size"));
+    }
+    if (
+      gitBlobSha !== undefined &&
+      (!/^[a-f0-9]{40}$/iu.test(gitBlobSha) ||
+        size === undefined ||
+        globalThis.crypto.subtle === undefined)
+    ) {
+      throw new FolderZipFileError(path, new Error("Cannot verify mutable snapshot file"));
+    }
+  }
+  for (const path of paths) {
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) {
+      if (paths.has(path.slice(0, i))) {
+        throw new FolderZipFileError(path, new Error("ZIP parent is a file"));
+      }
+    }
+  }
+}
+
 const appendFileToZip = async (
   zip: Zip,
   flushWriter: () => Promise<void>,
@@ -149,20 +191,8 @@ const appendFileToZip = async (
   let verificationContent: Uint8Array<ArrayBuffer> | null = null;
   let headerLength = 0;
 
-  if (expectedSize !== undefined && expectedSize >= ZIP_MAX_BYTES) {
-    throw new FolderZipSizeLimitError("ZIP entry size limit exceeded");
-  }
   // A mutable remote URL has to match the exact blob represented in the static index.
-  if (expectedSha !== undefined) {
-    if (
-      !/^[a-f0-9]{40}$/iu.test(expectedSha) ||
-      expectedSize === undefined ||
-      !Number.isSafeInteger(expectedSize) ||
-      expectedSize < 0 ||
-      globalThis.crypto.subtle === undefined
-    ) {
-      throw new Error("Cannot verify mutable snapshot file");
-    }
+  if (expectedSha !== undefined && expectedSize !== undefined) {
     normalizedExpectedSha = expectedSha.toLowerCase();
     const header = new TextEncoder().encode(`blob ${expectedSize}\0`);
     headerLength = header.byteLength;
@@ -288,24 +318,12 @@ export const downloadFolderAsZip = async ({
 
   try {
     throwIfAborted(signal, "Download aborted");
-    if (files.length >= ZIP_MAX_ENTRIES) {
-      throw new FolderZipSizeLimitError("ZIP entry count limit exceeded");
-    }
-    const paths = new Set<string>();
+    validateArchive(files);
     let processedCount = 0;
 
     for (const file of files) {
       throwIfAborted(signal, "Download aborted");
       try {
-        if (
-          file.path.split("/").some((s) => s === "" || s === "." || s === "..") ||
-          /[\\\0]/u.test(file.path) ||
-          /^[a-z]:/iu.test(file.path) ||
-          paths.has(file.path)
-        ) {
-          throw new Error("Invalid or duplicate ZIP path");
-        }
-        paths.add(file.path);
         await appendFileToZip(zip, flushWriter, file, fetchImpl, signal, compressionLevel);
         processedCount += 1;
         onFileComplete?.(processedCount, files.length);

@@ -404,3 +404,44 @@ describe("downloadFolderAsZip", () => {
     },
   );
 });
+
+describe("archive inventory", () => {
+  it.each([
+    ["duplicate", { path: "docs/file" }],
+    ["parent after child", { path: "docs" }],
+    ["child after parent", { path: "docs/file/child" }],
+    ["invalid Unicode", { path: "docs/\ud800" }],
+    ["UTF-8 name overflow", { path: "界".repeat(21846) }],
+    ["invalid size", { path: "next", size: -1 }],
+    ["ZIP64 size", { path: "next", size: 0xffffffff }],
+    ["unverifiable snapshot", { path: "next", gitBlobSha: "a".repeat(40) }],
+  ] as const)("rejects %s before transferring earlier files", async (_, entry) => {
+    const events: string[] = [];
+    await expect(
+      downloadFolderAsZip({
+        files: [
+          { path: "docs/file", url: "first" },
+          { ...entry, url: "second" },
+        ],
+        signal: new AbortController().signal,
+        archiveName: "docs.zip",
+        fetchImpl: async (url) => {
+          events.push(url);
+          return new Response("body");
+        },
+        outputSink: {
+          async write() {
+            events.push("write");
+          },
+          async close() {
+            events.push("close");
+          },
+          async abort() {
+            events.push("abort");
+          },
+        },
+      }),
+    ).rejects.toBeInstanceOf(FolderZipFileError);
+    expect(events).toEqual(["abort"]);
+  });
+});
