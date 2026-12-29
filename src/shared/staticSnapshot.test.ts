@@ -45,6 +45,22 @@ describe("parseGitLfsPointer", () => {
     });
   });
 
+  it("checks UTF-8 bytes and rejects duplicate fields or free-form text", () => {
+    const header = "version https://git-lfs.github.com/spec/v1\n";
+    const fields = `oid sha256:${"a".repeat(64)}\nsize 15\n`;
+    const pointer = header + fields;
+    const extended = header + "ext-0-name value\n" + fields;
+    expect(parseGitLfsPointer(extended)).toEqual({ oid: "a".repeat(64), size: 15 });
+    expect(parseGitLfsPointer(pointer + "size 16\n")).toBeNull();
+    expect(parseGitLfsPointer(pointer + "# sample pointer\n")).toBeNull();
+    expect(
+      parseGitLfsPointer(header + "ext-0-name " + "界".repeat(310) + "\n" + fields),
+    ).toBeNull();
+    const corrupt = new TextEncoder().encode(extended);
+    corrupt[extended.indexOf("value")] = 255;
+    expect(parseGitLfsPointer(corrupt)).toBeNull();
+  });
+
   it("returns null for regular files", () => {
     expect(parseGitLfsPointer("# Hello World\n")).toBeNull();
     expect(parseGitLfsPointer(new Uint8Array(0))).toBeNull();

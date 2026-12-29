@@ -5,7 +5,7 @@ export interface GitLfsPointerInfo {
 
 const SAFE_BRANCH_KEY_REGEX = /^[a-z0-9._-]{1,48}$/u;
 const LFS_VERSION_HEADER = "version https://git-lfs.github.com/spec/v1";
-export const LFS_MAX_POINTER_BYTES = 1024;
+export const LFS_MAX_POINTER_BYTES = 1023;
 
 const HARD_DENIED_SEGMENTS = new Set([".git", ".svn", ".hg", "node_modules", "dist", ".vite"]);
 const HARD_DENIED_PREFIXES = [
@@ -51,28 +51,47 @@ export function toSafeBranchKey(branch: string): string {
 }
 
 export function parseGitLfsPointer(input: Uint8Array | string): GitLfsPointerInfo | null {
-  const text =
-    typeof input === "string"
-      ? input.length <= LFS_MAX_POINTER_BYTES
-        ? input
-        : null
-      : input.byteLength > 0 && input.byteLength <= LFS_MAX_POINTER_BYTES
-        ? new TextDecoder("utf-8", { fatal: false }).decode(input)
-        : null;
-  if (text === null) {
+  if (input.length > LFS_MAX_POINTER_BYTES) {
     return null;
   }
-  const normalized = text.replace(/\r\n/gu, "\n");
-  if (!normalized.startsWith(`${LFS_VERSION_HEADER}\n`)) {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  if (bytes.length > LFS_MAX_POINTER_BYTES || bytes[0] !== LFS_VERSION_HEADER.charCodeAt(0)) {
     return null;
   }
-  const oidMatch = /^oid sha256:\s*([0-9a-f]{64})\s*$/imu.exec(normalized);
-  const sizeMatch = /^size\s+(\d+)\s*$/mu.exec(normalized);
-  if (oidMatch?.[1] === undefined || sizeMatch?.[1] === undefined) {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return null;
+    }
+    throw error;
+  }
+  const [header, ...lines] = text.replace(/\r\n/gu, "\n").replace(/\n$/u, "").split("\n");
+  if (header !== LFS_VERSION_HEADER) {
     return null;
   }
-  const size = Number.parseInt(sizeMatch[1], 10);
-  return Number.isSafeInteger(size) && size >= 0 ? { oid: oidMatch[1].toLowerCase(), size } : null;
+  let previousKey = "";
+  let oid: string | undefined;
+  let size: number | undefined;
+  for (const line of lines) {
+    const match = /^([a-z0-9.-]+) ([^ \r\n\0][^\r\n\0]*)$/u.exec(line);
+    const key = match?.[1];
+    const value = match?.[2];
+    if (key === undefined || value === undefined || key <= previousKey || key === "version") {
+      return null;
+    }
+    previousKey = key;
+    if (key === "oid" && /^sha256:[a-f0-9]{64}$/u.test(value)) {
+      oid = value.slice(7);
+    }
+    if (key === "size" && /^\d+$/u.test(value)) {
+      size = Number(value);
+    }
+  }
+  return oid !== undefined && size !== undefined && Number.isSafeInteger(size)
+    ? { oid, size }
+    : null;
 }
 
 export const normalizeStaticRelativePath = (input: string): string =>
