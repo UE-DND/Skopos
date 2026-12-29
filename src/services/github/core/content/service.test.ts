@@ -220,3 +220,23 @@ it("reports connection loss during both file and directory requests", async () =
   axiosGet.mockImplementationOnce(disconnect);
   await expect(getContents("docs")).rejects.toThrow("当前处于离线状态");
 });
+
+it.each([206, 204])("never caches an HTTP %i response as the whole preview", async (status) => {
+  const partial = new Response(status === 204 ? null : "part", { status });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(partial).mockResolvedValueOnce(new Response("complete")),
+  );
+  await expect(getFileContent(fileUrl)).rejects.toMatchObject({ cause: { statusCode: status } });
+  await expect(getFileContent(fileUrl)).resolves.toBe("complete");
+});
+
+it("discards a partial proxy response and reads the complete static file", async () => {
+  staticMode.mockReturnValue(true);
+  const partial = new Response("part", { status: 206 });
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === fileUrl ? new Response("whole") : partial,
+  );
+  await expect(getFileContent(fileUrl)).resolves.toBe("whole");
+  expect(partial.bodyUsed).toBe(true);
+});

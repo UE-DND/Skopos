@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { saveAs } from "file-saver";
-import { getGithubConfig, isStaticDataMode } from "@/config";
+import { isStaticDataMode } from "@/config";
 import { useI18n } from "@/contexts/I18nContext";
 import { GitHub } from "@/services/github";
 import { fetchResponseWithStaticHybridFallback } from "@/services/github/core/content/remoteFetch";
 import { buildRepoFileContentApiUrl } from "@/services/github/core/content/serverApiUrls";
-import { buildGitHubRawUrl, getStaticSnapshotId } from "@/services/github/providers";
+import { getStaticSnapshotId } from "@/services/github/providers";
 import type { DownloadState, GitHubContent } from "@/types";
 import {
   downloadFolderAsZip,
@@ -21,48 +21,12 @@ import { isAbortError } from "@/utils/network/abort";
 
 const isCommitSha = (v: string): boolean => /^[a-f0-9]{40}$/iu.test(v);
 
-function buildRawUrl(path: string, revision: string): string {
-  const { repoOwner, repoName } = getGithubConfig();
-  return buildGitHubRawUrl(
-    encodeURIComponent(repoOwner),
-    encodeURIComponent(repoName),
-    revision,
-    path,
-  );
-}
-
 function isCommitPinnedRawUrl(url: string): boolean {
-  try {
-    const raw = new URL(url);
-    return (
-      raw.protocol === "https:" &&
-      raw.hostname === "raw.githubusercontent.com" &&
-      isCommitSha(raw.pathname.split("/")[3] ?? "")
-    );
-  } catch {
-    return false;
-  }
-}
-
-async function fetchDynamicFile(
-  path: string,
-  revision: string,
-  signal: AbortSignal,
-): Promise<Response> {
-  try {
-    const res = await fetch(buildRepoFileContentApiUrl(path, revision), { signal });
-    if (res.ok) {
-      return res;
-    }
-    await res.body?.cancel();
-  } catch (error) {
-    if (isAbortError(error)) {
-      throw error;
-    }
-    logger.debug("下载代理不可用，尝试从 GitHub 读取文件", error);
-  }
-  // An upstream response can exceed the deployment's serverless response limit.
-  return fetch(buildRawUrl(path, revision), { signal });
+  const raw = URL.parse(url);
+  return (
+    raw?.origin === "https://raw.githubusercontent.com" &&
+    isCommitSha(raw.pathname.split("/")[3] ?? "")
+  );
 }
 
 export const useDownload = (repoBranch: string, onError: (message: string) => void) => {
@@ -120,12 +84,18 @@ export const useDownload = (repoBranch: string, onError: (message: string) => vo
     try {
       const response = staticMode
         ? await fetchResponseWithStaticHybridFallback(downloadUrl, signal)
-        : await fetchDynamicFile(item.path, repoBranch, signal);
-      if (!response.ok) {
+        : await fetch(buildRepoFileContentApiUrl(item.path, repoBranch), { signal });
+      if (response.status !== 200 || signal.aborted) {
+        void response.body?.cancel().catch(() => {});
+        signal.throwIfAborted();
         throw new Error(`HTTP ${response.status} ${response.statusText}`);
       }
       const blob = await response.blob();
       signal.throwIfAborted();
+      if (item.size !== undefined && blob.size !== item.size) {
+        onError(t("error.file.download"));
+        return;
+      }
       saveAs(blob, item.name);
     } catch (error) {
       if (!signal.aborted && !isAbortError(error)) {
@@ -211,7 +181,9 @@ export const useDownload = (repoBranch: string, onError: (message: string) => vo
           if (item.staticStorage === "lfs") {
             throw new FolderZipFileError(item.path, new FolderZipLfsPointerError());
           }
-          const url = staticMode ? item.download_url : buildRawUrl(item.path, revision);
+          const url = staticMode
+            ? item.download_url
+            : buildRepoFileContentApiUrl(item.path, revision);
           if (url === null || url === "") {
             throw new FolderZipFileError(item.path, new Error("Missing download URL"));
           }
@@ -241,14 +213,12 @@ export const useDownload = (repoBranch: string, onError: (message: string) => vo
         signal,
         archiveName,
         outputSink: sink,
-        fetchImpl: (url, { signal: fileSignal }, file) =>
-          staticMode
-            ? fetchResponseWithStaticHybridFallback(url, fileSignal)
-            : fetchDynamicFile(
-                path === "" ? file.path : `${path}/${file.path}`,
-                revision,
-                fileSignal,
-              ),
+        ...(staticMode
+          ? {
+              fetchImpl: (url, { signal: fileSignal }) =>
+                fetchResponseWithStaticHybridFallback(url, fileSignal),
+            }
+          : {}),
         onFileComplete: (completed, total) => {
           if (!signal.aborted) {
             setDownloadState({ name: folderName, phase: "archiving", completed, total });

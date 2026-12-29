@@ -188,8 +188,9 @@ export async function getFileContent(
           ? buildServerApiUrlForGitHubResource(fileUrl, branch)
           : buildRepoFileContentApiUrl(target.path, branch);
       const response = await fetch(serverApiUrl, { signal: signal ?? null });
-      if (!response.ok) {
+      if (response.status !== 200 || signal?.aborted === true) {
         void response.body?.cancel().catch(() => {});
+        throwIfAborted(signal);
         throw handleApiError(response, serverApiUrl);
       }
       content = await response.text();

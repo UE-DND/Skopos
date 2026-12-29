@@ -30,7 +30,7 @@ export async function fetchResponseWithStaticHybridFallback(
         void response.body?.cancel().catch(() => {});
         throwIfAborted(signal);
       }
-      if (response.ok) {
+      if (response.status === 200) {
         markProxyServiceSucceeded(proxy);
         return response;
       }
@@ -49,7 +49,7 @@ export async function fetchResponseWithStaticHybridFallback(
 
   throwIfAborted(signal);
   const directResponse = await fetch(url, fetchInit);
-  if (!directResponse.ok || signal?.aborted === true) {
+  if (directResponse.status !== 200 || signal?.aborted === true) {
     void directResponse.body?.cancel().catch(() => {});
     throwIfAborted(signal);
     throw new Error(`HTTP ${directResponse.status} ${directResponse.statusText}`);
