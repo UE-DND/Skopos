@@ -1,9 +1,14 @@
 import { z } from "zod";
 import type { GitHubContent } from "@/types";
 
+import { isRepoPath, normalizeDirectoryPath } from "../core/content/pathUtils";
+
 const GitHubContentItemSchema = z.object({
-  name: z.string(),
-  path: z.string(),
+  name: z
+    .string()
+    .min(1)
+    .refine((name) => !name.includes("/")),
+  path: z.string().refine(isRepoPath),
   sha: z.string(),
   size: z.int().nonnegative().exactOptional(),
   url: z.string(),
@@ -25,21 +30,28 @@ export const CachedDirectorySchema = z.array(
   }),
 );
 
-const GitHubContentsResponseSchema = z.union([
-  GitHubContentItemSchema,
-  z.array(GitHubContentItemSchema),
-]);
+const GitHubContentsResponseSchema = z.array(GitHubContentItemSchema);
 
 type GitHubContentItem = z.infer<typeof GitHubContentItemSchema>;
-export type GitHubContentsResponse = z.infer<typeof GitHubContentsResponseSchema>;
 
 export function safeValidateGitHubContentsResponse(
   data: unknown,
-): { success: true; data: GitHubContentsResponse } | { success: false; error: string } {
+  directory: string,
+): { success: true; data: GitHubContent[] } | { success: false; error: string } {
   const result = GitHubContentsResponseSchema.safeParse(data);
-  return result.success
-    ? { success: true, data: result.data }
-    : { success: false, error: result.error.message };
+  if (!result.success) {
+    return { success: false, error: result.error.message };
+  }
+  const normalized = normalizeDirectoryPath(directory);
+  const prefix = normalized === "/" ? "" : normalized + "/";
+  const names = new Set<string>();
+  for (const item of result.data) {
+    if (item.path !== prefix + item.name || names.has(item.name)) {
+      return { success: false, error: "Invalid or duplicate directory entry" };
+    }
+    names.add(item.name);
+  }
+  return { success: true, data: result.data.map(transformItem) };
 }
 
 function transformItem({
@@ -53,12 +65,6 @@ function transformItem({
     ...(html_url !== null ? { html_url } : {}),
     ...(git_url !== null ? { git_url } : {}),
   };
-}
-
-export function transformGitHubContentsResponse(
-  apiResponse: GitHubContentsResponse,
-): GitHubContent[] {
-  return Array.isArray(apiResponse) ? apiResponse.map(transformItem) : [transformItem(apiResponse)];
 }
 
 export function filterAndNormalizeGitHubContents(

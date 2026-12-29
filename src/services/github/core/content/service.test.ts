@@ -61,27 +61,41 @@ afterEach(() => {
 });
 
 describe("repository directories", () => {
+  const nested = { ...file, path: "docs/file.md" };
+
+  it.each([
+    ["file instead of directory", nested],
+    ["wrong parent", [file]],
+    ["wrong name", [{ ...nested, name: "other" }]],
+    ["traversal", [{ ...nested, name: "..", path: "docs/.." }]],
+    ["duplicate", [nested, nested]],
+  ])("rejects %s without caching it", async (_, data) => {
+    axiosGet.mockResolvedValueOnce({ data }).mockResolvedValueOnce({ data: [nested] });
+    await expect(getContents("docs")).rejects.toThrow("API响应格式错误");
+    await expect(getContents("docs")).resolves.toEqual([nested]);
+  });
+
   it("isolates listings by branch and keeps static browsing out of the API cache", async () => {
     axiosGet.mockImplementation(async (url: string) => ({
-      data: url === "/api/github?action=getContents&path=docs&branch=release%2Fv2" ? [file] : [],
+      data: url === "/api/github?action=getContents&path=docs&branch=release%2Fv2" ? [nested] : [],
     }));
     const release = { branch: "release/v2" };
     await expect(getContents("docs")).resolves.toEqual([]);
-    await expect(getContents("docs", undefined, release)).resolves.toEqual([file]);
+    await expect(getContents("docs", undefined, release)).resolves.toEqual([nested]);
     staticMode.mockReturnValue(true);
     await expect(getContents("docs", undefined, release)).resolves.toEqual([]);
     staticMode.mockReturnValue(false);
     axiosGet.mockRejectedValue(new Error("offline"));
-    await expect(getContents("docs", undefined, release)).resolves.toEqual([file]);
+    await expect(getContents("docs", undefined, release)).resolves.toEqual([nested]);
   });
 
   it("rejects an incomplete archive listing even with a cached directory", async () => {
     axiosGet
-      .mockResolvedValueOnce({ data: [file] })
-      .mockResolvedValueOnce({ data: Array(1000).fill(file) });
+      .mockResolvedValueOnce({ data: [nested] })
+      .mockResolvedValueOnce({ data: Array(1000).fill(nested) });
     await getContents("docs");
     await expect(getContents("docs", undefined, { archive: true })).rejects.toThrow("entry limit");
-    await expect(getContents("docs")).resolves.toEqual([file]);
+    await expect(getContents("docs")).resolves.toEqual([nested]);
   });
 
   it("propagates cancellation to Axios and reports AbortError to the caller", async () => {

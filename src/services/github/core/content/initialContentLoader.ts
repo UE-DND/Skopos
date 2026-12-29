@@ -5,10 +5,7 @@ import { logger } from "@/utils/logging/logger";
 import { isAbortError, throwIfAborted } from "@/utils/network/abort";
 import { assertGitHubContentsPayload } from "@/utils/network/apiResponseGuards";
 import { buildAbsoluteAppUrl } from "@/utils/routing/basePath";
-import {
-  safeValidateGitHubContentsResponse,
-  transformGitHubContentsResponse,
-} from "../../schemas/apiSchemas";
+import { safeValidateGitHubContentsResponse } from "../../schemas/apiSchemas";
 
 const header = {
   version: z.literal(1),
@@ -97,11 +94,11 @@ export async function loadInitialContentPayload(
   const directories: InitialContentHydrationPayload["directories"] = [];
   for (const { path, contents } of payload.directories) {
     assertGitHubContentsPayload(contents);
-    const result = safeValidateGitHubContentsResponse(contents);
+    const result = safeValidateGitHubContentsResponse(contents, path);
     if (!result.success) {
       return null;
     }
-    directories.push({ path, contents: transformGitHubContentsResponse(result.data) });
+    directories.push({ path, contents: result.data });
   }
   return { ...payload, directories };
 }

@@ -16,7 +16,6 @@ import { getStaticSnapshotId, staticDataProvider } from "../../providers";
 import {
   filterAndNormalizeGitHubContents,
   safeValidateGitHubContentsResponse,
-  transformGitHubContentsResponse,
 } from "../../schemas/apiSchemas";
 import { handleApiError } from "../apiError";
 import { GITHUB_REPO_BRANCH, GITHUB_REPO_OWNER, GITHUB_REPO_NAME } from "../Config";
@@ -128,16 +127,16 @@ export async function getContents(
       throw new Error("GitHub directory listing reached its entry limit");
     }
 
-    const validation = safeValidateGitHubContentsResponse(rawData);
+    const validation = safeValidateGitHubContentsResponse(rawData, path);
     if (!validation.success) {
       logger.error(`API响应验证失败: ${path}`, validation.error);
       throw new Error(`API响应格式错误: ${validation.error}`);
     }
 
-    const contents = filterAndNormalizeGitHubContents(
-      transformGitHubContentsResponse(validation.data),
-      { excludeHidden: true, excludeFiles: INITIAL_CONTENT_EXCLUDE_FILES },
-    );
+    const contents = filterAndNormalizeGitHubContents(validation.data, {
+      excludeHidden: true,
+      excludeFiles: INITIAL_CONTENT_EXCLUDE_FILES,
+    });
 
     if (writer?.claim()) {
       await storeDirectoryContents(cacheKey, contents);
