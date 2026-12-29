@@ -110,6 +110,19 @@ export function MarkdownCodeBlock({
   );
 }
 
+// KaTeX renders both visual and assistive text. Copy the source expression once.
+function cellText(node: Node): string {
+  if (node instanceof Element && node.classList.contains("katex")) {
+    const tex = node.querySelector('annotation[encoding="application/x-tex"]');
+    if (tex !== null) {
+      return tex.textContent;
+    }
+  }
+  return node.hasChildNodes()
+    ? Array.from(node.childNodes, cellText).join("")
+    : (node.textContent ?? "");
+}
+
 export function MarkdownTable({
   node: _node,
   children,
@@ -131,7 +144,9 @@ export function MarkdownTable({
         }
         return Array.from(table.rows, (row) =>
           Array.from(row.cells, (cell) =>
-            (cell.textContent ?? "").replace(/[\r\n\t]+/g, " ").trim(),
+            cellText(cell)
+              .replace(/[\r\n\t]+/g, " ")
+              .trim(),
           ).join("\t"),
         ).join("\n");
       }}

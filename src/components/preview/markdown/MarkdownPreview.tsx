@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -6,8 +6,7 @@ import { remarkAlert } from "remark-github-blockquote-alert";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import { Box, Paper, useTheme } from "@mui/material";
-import { loadKatexStyles } from "@/utils/lazy-loading";
-import { logger } from "@/utils/logging/logger";
+import "katex/dist/katex.min.css";
 import { MarkdownPreviewSkeleton } from "@/components/ui/skeletons";
 import { useContentContext } from "@/contexts/unified";
 import type { MarkdownPreviewProps } from "./types";
@@ -33,21 +32,23 @@ const BLOCKED_ELEMENTS = [
   "title",
 ];
 
-const KATEX_OPTIONS = {
-  throwOnError: false,
-  strict: false,
-  output: "html",
-  trust: true,
-  errorCallback: (message: string) => logger.warn("[KaTeX] 公式渲染错误:", message),
-  macros: {
-    "\\R": "\\mathbb{R}",
-    "\\N": "\\mathbb{N}",
-    "\\Z": "\\mathbb{Z}",
-    "\\C": "\\mathbb{C}",
-    "\\Q": "\\mathbb{Q}",
-  },
-  colorIsTextColor: true,
-} as const;
+// KaTeX mutates the macro dictionary for global definitions within a document.
+function renderDocumentMath() {
+  return rehypeKatex({
+    strict: false,
+    trust: false,
+    maxSize: 100,
+    output: "htmlAndMathml",
+    macros: {
+      "\\R": "\\mathbb{R}",
+      "\\N": "\\mathbb{N}",
+      "\\Z": "\\mathbb{Z}",
+      "\\C": "\\mathbb{C}",
+      "\\Q": "\\mathbb{Q}",
+    },
+    colorIsTextColor: true,
+  });
+}
 
 export default function MarkdownPreview({
   readmeContent,
@@ -60,33 +61,7 @@ export default function MarkdownPreview({
   const markdownRef = useRef<HTMLDivElement>(null);
   const sourcePath =
     previewingItem?.path ?? (route.path === "" ? "README.md" : `${route.path}/README.md`);
-  const [latexCount, setLatexCount] = useState(0);
   const hasReadmeContent = readmeContent !== null && readmeContent.length > 0;
-
-  useEffect(() => {
-    if (hasReadmeContent && latexCount > 0) {
-      loadKatexStyles().catch((error: unknown) => logger.error("加载 KaTeX 样式失败:", error));
-    }
-  }, [hasReadmeContent, latexCount]);
-
-  useEffect(() => {
-    if (!hasReadmeContent) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      if (markdownRef.current === null) {
-        return;
-      }
-      const count = document.querySelectorAll(
-        ".katex-display, .katex:not(.katex-display .katex)",
-      ).length;
-      setLatexCount(count);
-      if (count > 50) {
-        logger.warn(`检测到${count}个LaTeX公式，已启用性能优化模式`);
-      }
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [hasReadmeContent, readmeContent]);
 
   useEffect(() => {
     if (route.anchor === undefined || loadingReadme || markdownRef.current === null) {
@@ -108,7 +83,7 @@ export default function MarkdownPreview({
 
   return (
     <Box sx={{ position: "relative", width: "100%", height: "100%" }} ref={markdownRef}>
-      <Paper square elevation={0} sx={createMarkdownStyles(theme, latexCount, isSmallScreen)}>
+      <Paper square elevation={0} sx={createMarkdownStyles(theme, isSmallScreen)}>
         <Box
           key={readmeContent}
           className="markdown-body markdown-fade-in"
@@ -119,7 +94,7 @@ export default function MarkdownPreview({
           <ReactMarkdown
             disallowedElements={BLOCKED_ELEMENTS}
             remarkPlugins={[remarkGfm, remarkAlert, remarkMath]}
-            rehypePlugins={[rehypeRaw, rehypeHeadingIds, [rehypeKatex, KATEX_OPTIONS]]}
+            rehypePlugins={[rehypeRaw, rehypeHeadingIds, renderDocumentMath]}
             components={{
               a: ({ href, children, node: _node, ...props }) =>
                 href === undefined || href.trim().length === 0 ? (

@@ -7,11 +7,7 @@ const SYSTEM_FONT =
 const MONO_FONT =
   "var(--fontStack-monospace, ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, 'Liberation Mono', monospace)";
 
-export const createMarkdownStyles = (
-  theme: Theme,
-  latexCount: number,
-  isSmallScreen = false,
-): SxProps<Theme> => {
+export const createMarkdownStyles = (theme: Theme, isSmallScreen = false): SxProps<Theme> => {
   const isDark = theme.palette.mode === "dark";
   const text = theme.palette.text.primary;
   const secondary = theme.palette.text.secondary;
@@ -165,14 +161,6 @@ export const createMarkdownStyles = (
         borderRadius: g3BorderRadius(G3_PRESETS.card),
         ...(isDark ? { background: alpha(paper, 0.4) } : {}),
       },
-      ...(latexCount > 50
-        ? {
-            "& .katex, & .katex-display": {
-              contain: "paint layout style",
-              willChange: "transform",
-            },
-          }
-        : {}),
     },
   };
 };
