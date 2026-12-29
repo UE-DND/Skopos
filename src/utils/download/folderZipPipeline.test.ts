@@ -516,3 +516,30 @@ describe("ZIP response lifecycle", () => {
     expect(events).toEqual(["abort"]);
   });
 });
+
+it.each([
+  ["photo.JPG", undefined, 0],
+  ["doc.txt", undefined, 8],
+  ["doc.txt", 0, 0],
+  ["photo.jpg", 6, 8],
+] as const)("stores %s with the appropriate ZIP method (level %s)", async (path, level, method) => {
+  const chunks: Uint8Array[] = [];
+  await downloadFolderAsZip({
+    files: [{ path, url: "file", size: 6 }],
+    archiveName: "test.zip",
+    signal: new AbortController().signal,
+    ...(level === undefined ? {} : { compressionLevel: level }),
+    fetchImpl: async () => createStreamResponse(["abc", "def"]),
+    outputSink: {
+      async write(bytes) {
+        chunks.push(bytes);
+      },
+      async close() {},
+      async abort() {},
+    },
+  });
+  const archive = concatChunks(chunks);
+  expect(new DataView(archive.buffer).getUint16(8, true)).toBe(method);
+  expect(decoder.decode(unzipSync(archive)[path])).toBe("abcdef");
+  expect(chunks.every((chunk) => chunk.length > 0)).toBe(true);
+});

@@ -1,5 +1,5 @@
 import { saveAs } from "file-saver";
-import { Zip, ZipDeflate, type DeflateOptions } from "fflate";
+import { Zip, ZipDeflate, ZipPassThrough, type DeflateOptions } from "fflate";
 import { LFS_MAX_POINTER_BYTES, parseGitLfsPointer } from "@/shared/staticSnapshot";
 import { readFileChunks } from "@/utils/network/fileChunks";
 import { isAbortError, throwIfAborted } from "@/utils/network/abort";
@@ -7,6 +7,8 @@ import { isAbortError, throwIfAborted } from "@/utils/network/abort";
 const ZIP_MIME_TYPE = "application/zip";
 type ZipCompressionLevel = NonNullable<DeflateOptions["level"]>;
 const DEFAULT_COMPRESSION_LEVEL: ZipCompressionLevel = 6;
+const ALREADY_COMPRESSED =
+  /\.(?:7z|avif|br|bz2|docx|epub|flac|gif|gz|jpe?g|m4a|mkv|mov|mp3|mp4|ogg|opus|png|pptx|rar|webm|webp|woff2?|xlsx|xz|zip|zst)$/iu;
 const ZIP_MAX_ENTRIES = 65_535;
 const ZIP_MAX_BYTES = 0xffff_ffff;
 
@@ -183,7 +185,7 @@ const appendFileToZip = async (
   file: FolderDownloadEntry,
   fetchImpl: FetchFile,
   signal: AbortSignal,
-  compressionLevel: ZipCompressionLevel,
+  compressionLevel: ZipCompressionLevel | undefined,
 ): Promise<void> => {
   throwIfAborted(signal, "Download aborted");
 
@@ -211,10 +213,16 @@ const appendFileToZip = async (
     verificationContent.set(header);
   }
 
-  const zipEntry = new ZipDeflate(file.path, { level: compressionLevel });
+  const level =
+    compressionLevel ?? (ALREADY_COMPRESSED.test(file.path) ? 0 : DEFAULT_COMPRESSION_LEVEL);
+  const zipEntry =
+    level === 0 ? new ZipPassThrough(file.path) : new ZipDeflate(file.path, { level });
   zip.add(zipEntry);
 
-  const pointerBytes = new Uint8Array(LFS_MAX_POINTER_BYTES);
+  const pointerBytes =
+    expectedSize !== undefined && expectedSize > LFS_MAX_POINTER_BYTES
+      ? null
+      : new Uint8Array(LFS_MAX_POINTER_BYTES);
   let byteCount = 0;
 
   for await (const value of readFileChunks(response.body, signal)) {
@@ -226,7 +234,7 @@ const appendFileToZip = async (
       throw new Error("Downloaded file size does not match the repository entry");
     }
     verificationContent?.set(value, headerLength + byteCount);
-    if (nextByteCount <= pointerBytes.length) {
+    if (pointerBytes !== null && nextByteCount <= pointerBytes.length) {
       pointerBytes.set(value, byteCount);
     }
     byteCount = nextByteCount;
@@ -235,6 +243,7 @@ const appendFileToZip = async (
   }
 
   if (
+    pointerBytes !== null &&
     byteCount <= pointerBytes.length &&
     parseGitLfsPointer(pointerBytes.subarray(0, byteCount)) !== null
   ) {
@@ -262,7 +271,7 @@ export const downloadFolderAsZip = async ({
   signal,
   archiveName,
   outputSink,
-  compressionLevel = DEFAULT_COMPRESSION_LEVEL,
+  compressionLevel,
   onFileComplete,
   beforeSave,
   fetchImpl = globalThis.fetch.bind(globalThis),
@@ -283,6 +292,9 @@ export const downloadFolderAsZip = async ({
   const zip = new Zip((error, chunk) => {
     if (error !== null) {
       zipCallbackError = toError(error);
+      return;
+    }
+    if (chunk.byteLength === 0) {
       return;
     }
     pendingWrite = pendingWrite.then(async () => {
