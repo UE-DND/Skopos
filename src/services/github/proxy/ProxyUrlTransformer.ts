@@ -4,39 +4,39 @@ import { GITHUB_REPO_BRANCH } from "../core/Config";
 import { isBundledStaticAssetUrl, staticDataProvider } from "../providers";
 
 function applyProxyToUrl(url: string, proxyUrl: string): string {
-  const trimmedProxyUrl = proxyUrl.trim();
-  if (trimmedProxyUrl === "") {
+  const proxy = proxyUrl.trim();
+  const parsed = URL.parse(url);
+  if (proxy === "" || parsed === null || !/^https?:$/u.test(parsed.protocol)) {
     return url;
   }
+  if (proxy.endsWith("?url=") || proxy.endsWith("&url=")) {
+    // SVG fragments select a view on the client, outside the proxy's query.
+    const hash = parsed.hash;
+    parsed.hash = "";
+    return `${proxy}${encodeURIComponent(parsed.href)}${hash}`;
+  }
 
-  let processedUrl = url;
-  try {
-    if (decodeURIComponent(url) === url && /[^\w./:-]/u.test(url)) {
-      const idx = url.search(/[?#]/u);
-      const pathUrl = idx === -1 ? url : url.slice(0, idx);
-      const suffix = idx === -1 ? "" : url.slice(idx);
-      const [protocol, , domain, ...pathParts] = pathUrl.split("/");
-      if (protocol && domain) {
-        const encoded = pathParts
-          .map((part) => (/[^\w.-]/u.test(part) ? encodeURIComponent(part) : part))
-          .join("/");
-        processedUrl = `${protocol}//${domain}/${encoded}${suffix}`;
-      }
+  const base = proxy.replace(/\/+$/u, "");
+  const host = URL.parse(base)?.hostname;
+  if (host === "staticdn.net" || host?.endsWith(".staticdn.net") === true) {
+    return parsed.hostname === "raw.githubusercontent.com"
+      ? `${base}${parsed.pathname}${parsed.search}${parsed.hash}`
+      : url;
+  }
+  return `${base}/${parsed.href.slice(parsed.protocol.length + 2)}`;
+}
+
+function proxySources(url: string, proxies: readonly string[]) {
+  const seen = new Set([url]);
+  const sources: { url: string; proxy: string }[] = [];
+  for (const proxy of proxies) {
+    const candidate = applyProxyToUrl(url, proxy);
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      sources.push({ url: candidate, proxy });
     }
-  } catch (error) {
-    logger.debug("URL 解码失败，保持原始URL:", url, error);
   }
-
-  if (trimmedProxyUrl.includes("?url=")) {
-    return `${trimmedProxyUrl}${encodeURIComponent(processedUrl)}`;
-  }
-
-  if (trimmedProxyUrl.includes("staticdn")) {
-    const [, rawPath] = processedUrl.split("raw.githubusercontent.com/");
-    return rawPath !== undefined && rawPath !== "" ? `${trimmedProxyUrl}/${rawPath}` : processedUrl;
-  }
-
-  return `${trimmedProxyUrl}/${processedUrl.replace(/^https?:\/\//u, "")}`;
+  return sources;
 }
 
 function resolveRelativeRepoPath(markdownFilePath: string, normalizedSrc: string): string {
@@ -104,5 +104,6 @@ function transformImageUrl(
 
 export const ProxyUrlTransformer = {
   applyProxyToUrl,
+  proxySources,
   transformImageUrl,
 };

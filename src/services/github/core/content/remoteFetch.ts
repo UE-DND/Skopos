@@ -19,45 +19,39 @@ export async function fetchResponseWithStaticHybridFallback(
   throwIfAborted(signal);
   const fetchInit = signal !== undefined ? { signal } : undefined;
 
-  if (isBundledStaticAssetUrl(url)) {
-    const response = await fetch(url, fetchInit);
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error(`HTTP ${response.status} ${response.statusText}`);
-    }
-    return response;
-  }
-
-  for (const proxyService of getAvailableProxyServices()) {
+  const proxies = isBundledStaticAssetUrl(url)
+    ? []
+    : ProxyUrlTransformer.proxySources(url, getAvailableProxyServices());
+  for (const { proxy, url: proxiedUrl } of proxies) {
     throwIfAborted(signal);
-    const proxiedUrl = ProxyUrlTransformer.applyProxyToUrl(url, proxyService);
-    if (proxiedUrl === url) {
-      continue;
-    }
-
     try {
       const response = await fetch(proxiedUrl, fetchInit);
+      if (signal?.aborted === true) {
+        void response.body?.cancel().catch(() => {});
+        throwIfAborted(signal);
+      }
       if (response.ok) {
-        markProxyServiceSucceeded(proxyService);
+        markProxyServiceSucceeded(proxy);
         return response;
       }
       void response.body?.cancel().catch(() => {});
-      logger.warn(`代理请求返回异常状态 (${response.status})，尝试下一个节点: ${proxiedUrl}`);
-      markProxyServiceFailed(proxyService);
+      logger.warn(`代理请求返回异常状态 (${response.status})，尝试下一个节点`);
+      markProxyServiceFailed(proxy);
     } catch (error) {
       throwIfAborted(signal);
       if (isAbortError(error)) {
         throw error;
       }
-      logger.warn(`代理请求失败，准备回退: ${proxiedUrl}`);
-      markProxyServiceFailed(proxyService);
+      logger.warn("代理请求失败，准备回退");
+      markProxyServiceFailed(proxy);
     }
   }
 
   throwIfAborted(signal);
   const directResponse = await fetch(url, fetchInit);
-  if (!directResponse.ok) {
+  if (!directResponse.ok || signal?.aborted === true) {
     void directResponse.body?.cancel().catch(() => {});
+    throwIfAborted(signal);
     throw new Error(`HTTP ${directResponse.status} ${directResponse.statusText}`);
   }
   return directResponse;

@@ -36,7 +36,7 @@ class ProxyHealthManager {
       health.consecutiveFailures++;
       health.lastFailure = Date.now();
       health.isHealthy = health.consecutiveFailures < this.MAX_FAILURES;
-      logger.warn(`代理失败: ${proxyUrl}, 连续失败: ${health.consecutiveFailures}`);
+      logger.warn(`代理连续失败 ${health.consecutiveFailures} 次`);
     }
   }
 
