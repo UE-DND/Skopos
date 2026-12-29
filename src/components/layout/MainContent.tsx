@@ -62,7 +62,8 @@ export default function MainContent({
       }, "");
   }
 
-  const shouldShowInToolbar = showBreadcrumbInToolbar && breadcrumbSegments.length > 1;
+  const shouldShowInToolbar =
+    showBreadcrumbInToolbar && (showPreviewPage || breadcrumbSegments.length > 1);
   const collapseThreshold = isSmallScreen ? 3 : 8;
   const breadcrumbsMaxItems =
     breadcrumbSegments.length > collapseThreshold ? collapseThreshold : 100;
@@ -112,7 +113,9 @@ export default function MainContent({
               display: "flex",
               alignItems: "center",
               width: "100%",
-              animation: "slideUpFadeIn 0.3s ease-out",
+              "@media (prefers-reduced-motion: no-preference)": {
+                animation: "slideUpFadeIn 0.3s ease-out",
+              },
               "@keyframes slideUpFadeIn": {
                 from: { opacity: 0, transform: "translateY(10px)" },
                 to: { opacity: 1, transform: "translateY(0)" },

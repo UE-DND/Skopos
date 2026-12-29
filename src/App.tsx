@@ -1,5 +1,5 @@
 import { AppBar, Toolbar, Typography, Box, useTheme, Collapse } from "@mui/material";
-import { LazyMotion, domAnimation } from "framer-motion";
+import { LazyMotion, domAnimation, useReducedMotion } from "framer-motion";
 import { AppContextProvider, useContentContext } from "@/contexts/unified";
 import MainContent from "@/components/layout/MainContent";
 import ToolbarButtons from "@/components/layout/ToolbarButtons";
@@ -12,6 +12,7 @@ import { OfflineStatusBanner } from "@/components/ui/OfflineStatusBanner";
 
 export default function App() {
   const theme = useTheme();
+  const reduceMotion = useReducedMotion();
   const showBreadcrumbInToolbar = useScrollVisibility(100);
 
   return (
@@ -46,7 +47,7 @@ export default function App() {
                     <Collapse
                       in={showBreadcrumbInToolbar}
                       orientation="horizontal"
-                      timeout={300}
+                      timeout={reduceMotion ? 0 : 300}
                       sx={{
                         flexGrow: 1,
                         overflow: "hidden",

@@ -94,11 +94,13 @@ export default function FilePreview(props: FilePreviewProps) {
       }}
     >
       <Box
+        inert={props.shouldShowInToolbar}
         sx={{
           opacity: props.shouldShowInToolbar ? 0 : 1,
           transform: props.shouldShowInToolbar ? "translateY(-20px)" : "translateY(0)",
-          transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-          pointerEvents: props.shouldShowInToolbar ? "none" : "auto",
+          transition: shouldReduceMotion
+            ? "none"
+            : "opacity 0.3s, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
         }}
       >
         <BreadcrumbNavigation
