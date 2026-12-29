@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseGitLfsPointer, shouldExcludeStaticPath, toSafeBranchKey } from "./staticSnapshot";
+import { parseGitLfsPointer, createStaticPathExcluder, toSafeBranchKey } from "./staticSnapshot";
 
 describe("toSafeBranchKey", () => {
   it("keeps simple branch names unchanged", () => {
@@ -67,7 +67,8 @@ describe("parseGitLfsPointer", () => {
   });
 });
 
-describe("shouldExcludeStaticPath", () => {
+describe("static snapshot exclusions", () => {
+  const shouldExcludeStaticPath = createStaticPathExcluder();
   it("excludes sensitive and generated directories while allowing safe assets", () => {
     expect(shouldExcludeStaticPath(".git/config")).toBe(true);
     expect(shouldExcludeStaticPath("packages/app/node_modules/pkg/index.js")).toBe(true);
@@ -84,10 +85,19 @@ describe("shouldExcludeStaticPath", () => {
   });
 
   it("applies custom prefix and glob exclude patterns", () => {
-    const patterns = ["archive", "**/*.tmp", "drafts/*.md"];
-    expect(shouldExcludeStaticPath("archive/old.zip", patterns)).toBe(true);
-    expect(shouldExcludeStaticPath("docs/notes.tmp", patterns)).toBe(true);
-    expect(shouldExcludeStaticPath("drafts/intro.md", patterns)).toBe(true);
-    expect(shouldExcludeStaticPath("src/App.tsx", patterns)).toBe(false);
+    const excluded = createStaticPathExcluder([
+      "archive",
+      "**/*.tmp",
+      "drafts/*.md",
+      "**/private-?",
+    ]);
+    expect(excluded("a/private-b/data.json")).toBe(true);
+    expect(excluded("a/private-bb/data.json")).toBe(false);
+    expect(excluded("a/.env.prod/token")).toBe(true);
+    expect(excluded("archive.zip")).toBe(false);
+    expect(excluded("archive/old.zip")).toBe(true);
+    expect(excluded("docs/notes.tmp")).toBe(true);
+    expect(excluded("drafts/intro.md")).toBe(true);
+    expect(excluded("src/App.tsx")).toBe(false);
   });
 });

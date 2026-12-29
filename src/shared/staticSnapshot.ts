@@ -111,46 +111,33 @@ function globToRegExp(pattern: string): RegExp {
         "?": "[^/]",
       })[token] ?? `\\${token}`,
   );
-  return new RegExp(`^${regexStr}$`, "iu");
+  return new RegExp(`^${regexStr}(?:/|$)`, "isu");
 }
 
-function matchesExcludePattern(normalizedPath: string, rawPattern: string): boolean {
-  const pattern = normalizeStaticRelativePath(rawPattern.trim());
-  if (pattern.length === 0) {
-    return false;
-  }
-  if (!pattern.includes("*") && !pattern.includes("?")) {
-    const lowerPath = normalizedPath.toLowerCase();
-    const lowerPattern = pattern.toLowerCase();
-    return lowerPath === lowerPattern || lowerPath.startsWith(`${lowerPattern}/`);
-  }
-  return globToRegExp(pattern).test(normalizedPath);
-}
-
-export function shouldExcludeStaticPath(
-  relativePath: string,
-  extraPatterns?: readonly string[],
-): boolean {
-  const normalized = normalizeStaticRelativePath(relativePath);
-  if (normalized.length === 0) {
-    return true;
-  }
-  const segments = normalized.split("/");
-  if (segments.some((s) => s === "." || s === ".." || HARD_DENIED_SEGMENTS.has(s.toLowerCase()))) {
-    return true;
-  }
-  const lowerPath = normalized.toLowerCase();
-  if (HARD_DENIED_PREFIXES.some((p) => lowerPath === p || lowerPath.startsWith(`${p}/`))) {
-    return true;
-  }
-  const basename = lowerPath.slice(lowerPath.lastIndexOf("/") + 1);
-  if (
-    HARD_DENIED_BASENAMES.has(basename) ||
-    basename === ".env" ||
-    (basename.startsWith(".env.") && !ALLOWED_ENV_BASENAMES.has(basename)) ||
-    HARD_DENIED_EXTENSIONS.some((ext) => basename.endsWith(ext))
-  ) {
-    return true;
-  }
-  return extraPatterns?.some((p) => matchesExcludePattern(normalized, p)) === true;
+// A flat Git or tar listing must skip the same subtrees as the directory walker.
+export function createStaticPathExcluder(extraPatterns: readonly string[] = []) {
+  const patterns = [...HARD_DENIED_PREFIXES, ...extraPatterns]
+    .map((pattern) => normalizeStaticRelativePath(pattern.trim()))
+    .filter(Boolean)
+    .map(globToRegExp);
+  return (relativePath: string): boolean => {
+    const normalized = normalizeStaticRelativePath(relativePath);
+    return (
+      normalized === "" ||
+      normalized
+        .toLowerCase()
+        .split("/")
+        .some(
+          (part) =>
+            part === "." ||
+            part === ".." ||
+            HARD_DENIED_SEGMENTS.has(part) ||
+            HARD_DENIED_BASENAMES.has(part) ||
+            part === ".env" ||
+            (part.startsWith(".env.") && !ALLOWED_ENV_BASENAMES.has(part)) ||
+            HARD_DENIED_EXTENSIONS.some((ext) => part.endsWith(ext)),
+        ) ||
+      patterns.some((pattern) => pattern.test(normalized))
+    );
+  };
 }

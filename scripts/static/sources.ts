@@ -12,7 +12,7 @@ import {
   LFS_MAX_POINTER_BYTES,
   normalizeStaticRelativePath,
   parseGitLfsPointer,
-  shouldExcludeStaticPath,
+  createStaticPathExcluder,
 } from "../../src/shared/staticSnapshot.ts";
 import { parseTarStream } from "./tarReader.ts";
 import { encodePathSegments } from "../utils/env.ts";
@@ -466,11 +466,12 @@ export async function readLocalGitBranch(
   const blobs = await listGitTreeBlobs(repoDir, commitSha);
   const remoteRef = resolveRemoteRef(options.branch, commitSha, options.remoteRefStrategy);
 
+  const excluded = createStaticPathExcluder(options.excludePatterns);
   const entries: StaticTreeEntry[] = [];
   const readCandidates: GitTreeBlobCandidate[] = [];
   for (const blob of blobs) {
     const normalizedPath = normalizeStaticRelativePath(blob.path);
-    if (shouldExcludeStaticPath(normalizedPath, options.excludePatterns)) {
+    if (excluded(normalizedPath)) {
       continue;
     }
     const candidate = { ...blob, path: normalizedPath };
@@ -493,6 +494,7 @@ export async function readLocalDirectoryBranch(
 ): Promise<BranchSnapshotBuildResult> {
   const resolvedRoot = await fs.promises.realpath(sourceDir);
   const remoteRef = resolveRemoteRef(options.branch, undefined, options.remoteRefStrategy);
+  const excluded = createStaticPathExcluder(options.excludePatterns);
   const entries: StaticTreeEntry[] = [];
 
   async function walk(currentDir: string, relDir: string): Promise<void> {
@@ -506,7 +508,7 @@ export async function readLocalDirectoryBranch(
 
       const relPath = relDir === "" ? dirent.name : `${relDir}/${dirent.name}`;
       const normalizedPath = normalizeStaticRelativePath(relPath);
-      if (shouldExcludeStaticPath(normalizedPath, options.excludePatterns)) {
+      if (excluded(normalizedPath)) {
         continue;
       }
 
@@ -596,6 +598,7 @@ export async function readRemoteTarballBranch(
     throw new Error(`Empty response fetching remote tarball: ${tarballUrl}`);
   }
 
+  const excluded = createStaticPathExcluder(options.excludePatterns);
   const entries: StaticTreeEntry[] = [];
   const nodeStream = Readable.fromWeb(
     response.body as unknown as NodeWebReadableStream<Uint8Array>,
@@ -608,13 +611,13 @@ export async function readRemoteTarballBranch(
       shouldBufferEntry: ({ path, size }) => {
         const relPath = stripTarTopDirectory(path);
         return (
-          !shouldExcludeStaticPath(relPath, options.excludePatterns) &&
+          !excluded(relPath) &&
           (size <= LFS_MAX_POINTER_BYTES || !shouldUseRemote(relPath, size, options))
         );
       },
       onEntry: async (entry) => {
         const relPath = stripTarTopDirectory(entry.path);
-        if (shouldExcludeStaticPath(relPath, options.excludePatterns)) {
+        if (excluded(relPath)) {
           return;
         }
 
