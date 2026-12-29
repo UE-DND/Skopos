@@ -55,8 +55,18 @@ function decodeInitialFileContent(entry: InitialContentFileEntry): string | null
     return entry.content;
   }
   try {
-    return new TextDecoder().decode(Uint8Array.from(atob(entry.content), (c) => c.charCodeAt(0)));
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(atob(entry.content), (c) => c.charCodeAt(0)),
+    );
   } catch (error) {
+    if (
+      !(
+        error instanceof TypeError ||
+        (error instanceof DOMException && error.name === "InvalidCharacterError")
+      )
+    ) {
+      throw error;
+    }
     logger.warn("ContentHydration: Base64 解码失败，已跳过条目", entry.path, error);
     return null;
   }
@@ -69,7 +79,20 @@ export async function consumeHydratedDirectory(
 ): Promise<GitHubContent[] | null> {
   const key = normalizeDirectoryPath(path);
   if (key === "/" && pendingPreload?.branch === branch) {
-    await pendingPreload.task;
+    throwIfAborted(signal);
+    if (signal === undefined) {
+      await pendingPreload.task;
+    } else {
+      // A cancelled navigation must not consume or abort another caller's preload.
+      const cancelled = Promise.withResolvers<void>();
+      const onAbort = () => cancelled.resolve();
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        await Promise.race([pendingPreload.task, cancelled.promise]);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    }
   }
   throwIfAborted(signal);
   if (meta?.branch !== branch) {

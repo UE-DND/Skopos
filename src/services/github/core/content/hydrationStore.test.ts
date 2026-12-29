@@ -69,6 +69,35 @@ describe("single-use initial content", () => {
     expect(consumeHydratedFile(prefix + "guide.txt", payload.branch)).toBe("ok");
   });
 
+  it.each(["!", "/w=="])("discards only the corrupt encoded file (%s)", (content) => {
+    hydrateInitialContent({
+      ...payload,
+      files: [...payload.files, { path: "broken", encoding: "base64", content }],
+    });
+    expect(consumeHydratedFile(prefix + "broken", payload.branch)).toBeNull();
+    expect(consumeHydratedFile(url, payload.branch)).toBe("preloaded");
+  });
+
+  it("cancels one waiter without blocking on or discarding the shared directory", async () => {
+    const delayed = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", async (input: string) =>
+      input.endsWith("manifest.json") ? delayed.promise : Response.json({ ...payload, files: [] }),
+    );
+    prepareInitialContent(payload.branch);
+    const controller = new AbortController();
+    const first = consumeHydratedDirectory("", payload.branch, controller.signal);
+    const second = consumeHydratedDirectory("", payload.branch);
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    delayed.resolve(
+      Response.json({
+        ...payload,
+        branches: { [payload.branch]: { payloadPath: "/initial-content/branch.json" } },
+      }),
+    );
+    await expect(second).resolves.toEqual([]);
+  });
+
   it("preserves an unused directory on cancellation", async () => {
     hydrateInitialContent(payload);
     await expect(
