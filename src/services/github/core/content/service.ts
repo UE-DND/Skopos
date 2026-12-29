@@ -1,8 +1,9 @@
 import axios from "axios";
 
-import { isStaticDataMode } from "@/config";
+import { getDataConfig, isStaticDataMode } from "@/config";
 import type { GitHubContent } from "@/types";
 import { hashStringSync } from "@/utils/crypto/hashUtils";
+import { readFileChunks } from "@/utils/network/fileChunks";
 import { logger } from "@/utils/logging/logger";
 import { createAbortError, isAbortError, throwIfAborted } from "@/utils/network/abort";
 import {
@@ -32,7 +33,7 @@ import {
   consumeHydratedFile,
   INITIAL_CONTENT_EXCLUDE_FILES,
 } from "./hydrationStore";
-import { fetchTextWithStaticHybridFallback } from "./remoteFetch";
+import { fetchResponseWithStaticHybridFallback } from "./remoteFetch";
 import { buildRepoFileContentApiUrl, buildServerApiUrlForGitHubResource } from "./serverApiUrls";
 
 type ContentSource = "cache" | "hydration" | "network";
@@ -150,6 +151,37 @@ export async function getContents(
   }
 }
 
+export class PreviewSizeLimitError extends Error {}
+
+function checkPreviewSize(content: string, limit: number): string {
+  // A UTF-16 code unit takes at most three bytes in UTF-8.
+  if (content.length * 3 > limit && new Blob([content]).size > limit) {
+    throw new PreviewSizeLimitError();
+  }
+  return content;
+}
+
+async function readPreview(
+  response: Response,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (response.body === null) {
+    return "";
+  }
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for await (const chunk of readFileChunks(response.body, signal)) {
+    size += chunk.byteLength;
+    if (size > limit) {
+      throw new PreviewSizeLimitError();
+    }
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 export async function getFileContent(
   fileUrl: string,
   signal?: AbortSignal,
@@ -170,16 +202,23 @@ export async function getFileContent(
     const cacheKey = staticMode
       ? `file:static:${await getStaticSnapshotId(signal)}:${fileUrl}`
       : fileKey;
+    const { maxTextPreviewBytes: limit } = getDataConfig();
     const cached = await getCachedFileContent(cacheKey);
     throwIfAborted(signal);
     if (cached !== null) {
-      return cached;
+      return checkPreviewSize(cached, limit);
     }
 
     let content = staticMode ? null : consumeHydratedFile(fileUrl, branch, version, target?.path);
-    if (staticMode) {
-      content = await fetchTextWithStaticHybridFallback(fileUrl, signal);
-    } else if (content === null) {
+    if (content !== null) {
+      checkPreviewSize(content, limit);
+    } else if (staticMode) {
+      content = await readPreview(
+        await fetchResponseWithStaticHybridFallback(fileUrl, signal),
+        limit,
+        signal,
+      );
+    } else {
       if (isOfflineEnvironment()) {
         throw createOfflineContentError("获取文件内容失败");
       }
@@ -193,7 +232,7 @@ export async function getFileContent(
         throwIfAborted(signal);
         throw handleApiError(response, serverApiUrl);
       }
-      content = await response.text();
+      content = await readPreview(response, limit, signal);
     }
 
     throwIfAborted(signal);
@@ -202,6 +241,10 @@ export async function getFileContent(
     }
     return content;
   } catch (error) {
+    throwIfAborted(signal);
+    if (error instanceof PreviewSizeLimitError) {
+      throw error;
+    }
     rethrowContentError(
       error,
       "获取文件内容失败",

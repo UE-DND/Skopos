@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { clearContentCacheState } from "./cacheState";
-import { getContents, getFileContent } from "./service";
+import { getContents, getFileContent, PreviewSizeLimitError } from "./service";
 
-const { axiosGet, staticMode, snapshotId, staticContents } = vi.hoisted(() => ({
+const { previewLimit, axiosGet, staticMode, snapshotId, staticContents } = vi.hoisted(() => ({
+  previewLimit: vi.fn(() => 1024),
   axiosGet: vi.fn(),
   staticMode: vi.fn(() => false),
   snapshotId: vi.fn(async () => "one"),
@@ -13,6 +14,11 @@ vi.mock("axios", () => ({ default: { get: axiosGet } }));
 vi.mock(import("@/config"), async (original) => ({
   ...(await original()),
   isStaticDataMode: staticMode,
+  getDataConfig: () => ({
+    mode: staticMode() ? "static" : "api",
+    staticBasePath: "/static-repo",
+    maxTextPreviewBytes: previewLimit(),
+  }),
   getGithubConfig: () => ({ repoOwner: "octo", repoName: "skopos", repoBranch: "main" }),
 }));
 vi.mock("../../providers", async (original) => ({
@@ -240,3 +246,41 @@ it("discards a partial proxy response and reads the complete static file", async
   await expect(getFileContent(fileUrl)).resolves.toBe("whole");
   expect(partial.bodyUsed).toBe(true);
 });
+
+it.each([true, false])(
+  "limits actual preview bytes and retries after overflow (static=%s)",
+  async (mode) => {
+    staticMode.mockReturnValue(mode);
+    previewLimit.mockReturnValue(4);
+    const bytes = new TextEncoder().encode("图A");
+    let cancelled = false;
+    const oversized = new ReadableStream({
+      start(c) {
+        c.enqueue(bytes);
+        c.enqueue(Uint8Array.of(33));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const exact = new ReadableStream({
+      start(c) {
+        c.enqueue(bytes.slice(0, 1));
+        c.enqueue(bytes.slice(1));
+        c.close();
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(oversized))
+        .mockResolvedValueOnce(new Response(exact)),
+    );
+    await expect(getFileContent(fileUrl)).rejects.toBeInstanceOf(PreviewSizeLimitError);
+    expect(cancelled).toBe(true);
+    await expect(getFileContent(fileUrl)).resolves.toBe("图A");
+    previewLimit.mockReturnValue(3);
+    await expect(getFileContent(fileUrl)).rejects.toBeInstanceOf(PreviewSizeLimitError);
+  },
+);

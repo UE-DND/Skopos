@@ -71,6 +71,7 @@
       "imageLoadFailed": "画像ファイルの読み込みに失敗しました：@@message@@",
       "filePreviewFailed": "ファイルのプレビューに失敗しました：@@message@@",
       "imageError": "画像の読み込みに失敗しました：@@message@@",
+      "limitExceeded": "プレビューできる上限（@@limit@@）を超えています。ダウンロードしてご確認ください。",
       "fileTooLarge": "ファイルサイズが大きすぎます（@@size@@、上限 @@limit@@）。直接ダウンロードしてご確認ください。"
     },
     "boundary": {

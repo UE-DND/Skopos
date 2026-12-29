@@ -56,10 +56,3 @@ export async function fetchResponseWithStaticHybridFallback(
   }
   return directResponse;
 }
-
-export async function fetchTextWithStaticHybridFallback(
-  url: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  return (await fetchResponseWithStaticHybridFallback(url, signal)).text();
-}

@@ -74,6 +74,7 @@
       "imageLoadFailed": "Failed to load image file: @@message@@",
       "filePreviewFailed": "Failed to preview file: @@message@@",
       "imageError": "Image load failed: @@message@@",
+      "limitExceeded": "This file is larger than @@limit@@. Download it to view the contents.",
       "fileTooLarge": "File is too large (@@size@@, limit @@limit@@). Download it to view."
     },
     "boundary": {

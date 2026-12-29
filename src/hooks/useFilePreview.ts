@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { getDataConfig, isStaticDataMode } from "@/config";
 import { useI18n } from "@/contexts/I18nContext";
 import { GitHub } from "@/services/github";
+import { PreviewSizeLimitError } from "@/services/github/core/content/service";
 import { buildRepoFileContentApiUrl } from "@/services/github/core/content/serverApiUrls";
 import type { GitHubContent, PreviewState } from "@/types";
 import { getPreviewType } from "@/utils/files/fileHelpers";
@@ -73,6 +74,10 @@ export function useFilePreview(
         }
       } catch (error) {
         if (!controller.signal.aborted && !isAbortError(error)) {
+          if (error instanceof PreviewSizeLimitError) {
+            fail("error.preview.limitExceeded", { limit: formatFileSize(limit) });
+            return;
+          }
           fail(
             type === "markdown"
               ? "error.preview.markdownLoadFailed"
