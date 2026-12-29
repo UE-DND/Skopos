@@ -66,8 +66,6 @@
     "preview": {
       "unsupportedFileType": "このファイルタイプはプレビューに対応していません。",
       "downloadLinkUnavailable": "ファイルのダウンロードリンクを取得できません。",
-      "markdownLoadFailed": "Markdown ファイルの読み込みに失敗しました：@@message@@",
-      "textLoadFailed": "テキストファイルの読み込みに失敗しました：@@message@@",
       "imageLoadFailed": "画像ファイルの読み込みに失敗しました：@@message@@",
       "filePreviewFailed": "ファイルのプレビューに失敗しました：@@message@@",
       "imageError": "画像の読み込みに失敗しました：@@message@@",

@@ -5,7 +5,8 @@ import { LazyMarkdownPreview, LazyImagePreview, LazyTextPreview } from "@/utils/
 import type { PreviewState, BreadcrumbSegment } from "@/types";
 import { useContentContext, useDownloadContext, usePreviewContext } from "@/contexts/unified";
 import { useI18n } from "@/contexts/I18nContext";
-import { isStaticDataMode } from "@/config";
+import { formatFileSize } from "@/utils/format/formatters";
+import { getDataConfig, isStaticDataMode } from "@/config";
 import { isBundledStaticAssetUrl } from "@/services/github/providers";
 import { buildRepoFileContentApiUrl } from "@/services/github/core/content/serverApiUrls";
 
@@ -68,12 +69,11 @@ export default function FilePreview(props: FilePreviewProps) {
   const hasText = previewState.previewType === "text";
   const hasPdf = previewState.previewType === "pdf";
   const showFileActions = hasPdf || previewState.previewType === "external";
-  const textFailed =
-    (hasMarkdown || hasText) &&
-    !previewState.loadingPreview &&
-    previewState.previewContent === null;
+  const issue = previewState.previewIssue;
+  const textFailed = issue !== null;
+  const limit = getDataConfig().maxTextPreviewBytes;
   const downloadUrl = item.download_url;
-  const githubUrl = item.html_url ?? null;
+  const githubUrl = item.html_url === "" ? null : (item.html_url ?? null);
   const pdfUrl = hasPdf
     ? isStaticDataMode()
       ? downloadUrl !== null && isBundledStaticAssetUrl(downloadUrl)
@@ -142,17 +142,28 @@ export default function FilePreview(props: FilePreviewProps) {
           />
         )}
 
-        {textFailed && <Alert severity="error">{t("ui.preview.loadFailed")}</Alert>}
-
         {(showFileActions || textFailed) && (
           <Stack spacing={2} sx={{ py: 2 }}>
-            {showFileActions && (
-              <Typography component="h1" variant="h5">
-                {item.name}
-              </Typography>
+            <Typography component="h1" variant="h5" sx={{ overflowWrap: "anywhere" }}>
+              {item.name}
+            </Typography>
+            {issue === "tooLarge" && (
+              <Alert severity="info" role="status">
+                {item.size !== undefined && item.size > limit
+                  ? t("error.preview.fileTooLarge", {
+                      size: formatFileSize(item.size),
+                      limit: formatFileSize(limit),
+                    })
+                  : t("error.preview.limitExceeded", { limit: formatFileSize(limit) })}
+              </Alert>
             )}
+            {issue === "missingLink" && (
+              <Alert severity="warning">{t("error.preview.downloadLinkUnavailable")}</Alert>
+            )}
+            {issue === "failed" && <Alert severity="error">{t("ui.preview.loadFailed")}</Alert>}
+
             <Stack direction="row" gap={1} flexWrap="wrap">
-              {textFailed && (
+              {issue === "failed" && (
                 <Button variant="contained" onClick={retryPreview}>
                   {t("ui.preview.retry")}
                 </Button>
@@ -162,9 +173,10 @@ export default function FilePreview(props: FilePreviewProps) {
                   {t("ui.pdf.open")}
                 </Button>
               )}
-              {downloadUrl !== null && item.staticStorage !== "lfs" && (
+              {downloadUrl && item.staticStorage !== "lfs" && (
                 <Button
-                  variant="outlined"
+                  variant={issue === "tooLarge" ? "contained" : "outlined"}
+                  sx={{ overflowWrap: "anywhere" }}
                   disabled={downloadState !== null}
                   onClick={() => void downloadFile(item)}
                 >

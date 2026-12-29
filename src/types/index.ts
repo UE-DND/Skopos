@@ -3,6 +3,7 @@ import type { GitHubContent } from "./github";
 export type * from "./github";
 
 export interface PreviewState {
+  previewIssue: "tooLarge" | "missingLink" | "failed" | null;
   previewContent: string | null;
   previewingItem: GitHubContent | null;
   loadingPreview: boolean;

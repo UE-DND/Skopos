@@ -69,8 +69,6 @@
     "preview": {
       "unsupportedFileType": "This file type is not supported for preview.",
       "downloadLinkUnavailable": "Unable to get file download link.",
-      "markdownLoadFailed": "Failed to load Markdown file: @@message@@",
-      "textLoadFailed": "Failed to load text file: @@message@@",
       "imageLoadFailed": "Failed to load image file: @@message@@",
       "filePreviewFailed": "Failed to preview file: @@message@@",
       "imageError": "Image load failed: @@message@@",

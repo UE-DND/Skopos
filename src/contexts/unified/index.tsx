@@ -88,7 +88,6 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
   const item = allContents.find((file) => file.type === "file" && file.path === previewPath);
   const targetEntry = allContents.find((file) => file.path === entry);
   const previewState = useFilePreview(
-    onError,
     entry !== undefined ? undefined : item,
     repoBranch,
     previewRetry,
